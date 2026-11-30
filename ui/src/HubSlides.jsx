@@ -11,11 +11,11 @@ import { ROLE, USES, GOVERNS } from "./hubBusiness.js";
 const NAVY = "#10193b", TEAL = "#0e8f7e", RED = "#cc3344", AMBER = "#e0a13d", BLUE = "#1168bd", MUTE = "#5c7c94", VIOLET = "#6d3ac0";
 
 export const WITHOUT_HUB = {
-  sources: ["SEI files", "SEI events", "SEI APIs", "Vendor feeds", "BBH consumers"],
+  sources: ["Custodian files", "Core banking events", "Platform APIs", "Vendor feeds", "Internal consumers"],
   jobs: [["RMJ schedule", "own mapping"], ["cron job", "no translation"], ["shell script", "hard-coded"], ["PL/SQL job", "own mapping"], ["interface app", "own rules"], ["scheduler task", "no record"], ["spreadsheet macro", "manual"], ["SFTP + script", "no retry"]],
-  destinations: ["PBDW", "Pivotal DB", "IMDS", "SEI", "Reporting"],
+  destinations: ["General ledger", "Data warehouse", "Client reporting", "Core platform", "Regulatory reporting"],
   callouts: [["Every pair is its own job", "An RMJ schedule here, a cron job there, a script someone wrote: one per source and destination, each with its own copy of the mapping, or none."],
-    ["A contract change touches every job", "When SEI changes a layout, every script that reads it is found by failing. Nobody has the list."],
+    ["A contract change touches every job", "When a provider changes a file layout, every script that reads it is found by failing. Nobody has the list."],
     ["No record of the day", "Each job logs for itself. Whether the business date is complete is a question nobody can answer from one place."],
     ["Errors found downstream", "A wrong value is noticed by the consumer, after the report is out, with no reason code and no replay."]],
 };
@@ -26,7 +26,7 @@ export const WITH_HUB = {
   governedBy: ["Security Entitlement", "Code Review 360", "Release Delivery", "PII Explorer", "Cyber Security 360"],
   callouts: [["Plug and play", "A new interface is a configuration row and a contract, not a new job. It arrives on one of four channels the hub already runs."],
     ["One place to change", "A data contract or a transformation changes in the hub, once, under governance. Consumers keep reading a stable shape."],
-    ["Many to many", "Any source to any destination through one doorway: SEI and vendors in, PBDW, Pivotal, IMDS and SEI out."],
+    ["Many to many", "Any source to any destination through one doorway: custodian, core platform and vendors in; ledger, warehouse, reporting and the platform out."],
     ["Errors caught, shown, replayed", "Every channel validates, quarantines or holds with a reason code; Integration 360 shows what, where and why; the play is replayed, never patched by hand."],
     ["Secured and controlled", "Access per person and per module (Security Entitlement). Changes reviewed (Code Review 360), promoted (Release Delivery) and audited. Personal data classified (PII Explorer) and masked outside the hub. Credentials in a vault, never in a job."]],
 };
@@ -132,25 +132,25 @@ export function TowerStory() {
 
 export const CONTEXT = {
   beats: [
-    ["The situation", "BBH Capital Partners is moving its books and records onto SEI. From the first business day, almost every number BBH reports, reconciles, bills or shows a client originates at SEI and must reach BBH's own systems, and BBH keeps sending SEI instructions back.", "a two-way relationship of roughly forty interfaces per business date"],
-    ["The channels", "Events from the SDC Event Hub are the primary feed. The thirty-eight SWP files are the daily standby and the reconciliation baseline. Loaders carry BBH's submissions back. APIs are not Day 1.", "four channels at different maturities, each treated by its nature"],
+    ["The situation", "The bank is moving its books and records onto an outsourced accounting platform. From the first business day, almost every number the bank reports, reconciles, bills or shows a client originates on that platform and must reach the bank's own systems, and the bank keeps sending the platform instructions back.", "a two-way relationship of roughly forty interfaces per business date"],
+    ["The channels", "Events from the platform's event hub are the primary feed. The thirty-eight daily files are the standby and the reconciliation baseline. Loaders carry the bank's submissions back. APIs are not Day 1.", "four channels at different maturities, each treated by its nature"],
     ["The obvious approach, and its cost", "One job per interface: a schedule here, a script there. Every job its own copy of the mapping. A layout change is found by whichever job breaks first. Nobody can say whether the day is complete.", "forty jobs and a partner who keeps changing templates: a standing operational risk"],
     ["The decision", "One controlled doorway. Receive on all four channels, validate at the door, translate by one set of versioned rules, reconcile promised against loaded, publish one stable shape per consumer. Every movement has a record.", "CP Integration Hub; a change is made once, under governance; an added interface is configuration and a contract"],
     ["What goes with it", "Integration 360 shows what is wrong, where and why, down to the records, fed from Airflow, dbt and the registry. Lineage, Impact Analysis and Variance 360 read the hub's rules.", "one answer to where a number comes from and what a change would break"],
-    ["Scope of this phase", "Events, inbound files and outbound loaders in production; the loader status callback as the first API; PBDW, Pivotal DB and IMDS as destinations. The canonical warehouse is designed forward-compatible, not built.", "13 of the hub's 21 components still depend on an answer from SEI, tracked, not assumed"],
+    ["Scope of this phase", "Events, inbound files and outbound loaders in production; the loader status callback as the first API; the ledger, the warehouse, client reporting and reference data as destinations. The canonical warehouse is designed forward-compatible, not built.", "13 of the hub's 21 components still depend on an answer from the platform, tracked, not assumed"],
   ],
   close: "Build one doorway now, while there are forty interfaces, rather than untangle four hundred arrangements later.",
 };
 
-/** Slide 1 picture: SEI on the left, BBH's systems on the right, the hub between them, the phase drawn solid and later dashed. */
+/** Context picture: the accounting platform on the left, the bank's systems on the right, the hub between them, the phase drawn solid and later dashed. */
 export function ContextPicture() {
-  const sei = [["SDC Event Hub", "events, intraday", "primary"], ["SWP files", "38 a day", "standby"], ["SWP APIs", "not Day 1", "later"], ["SEI loaders", "BBH's submissions in", "outbound"]];
-  const bbh = [["PBDW", "system of record"], ["Pivotal DB", "existing"], ["IMDS", "existing"], ["Reporting", "reads the published shape"], ["CP DW Canonical", "not this phase"]];
+  const sei = [["Event hub", "events, intraday", "primary"], ["Daily files", "38 a day", "standby"], ["Platform APIs", "not Day 1", "later"], ["Outbound loaders", "the bank's submissions in", "outbound"]];
+  const bbh = [["General ledger", "system of record"], ["Data warehouse", "existing"], ["Client reporting", "existing"], ["Regulatory reporting", "reads the published shape"], ["Canonical warehouse", "not this phase"]];
   return (
-    <svg viewBox="0 0 760 330" width="100%" style={{ display: "block" }} role="img" aria-label="SEI's platform, CP Integration Hub and BBH's systems, with this phase solid and later dashed">
+    <svg viewBox="0 0 760 330" width="100%" style={{ display: "block" }} role="img" aria-label="The accounting platform, CP Integration Hub and the bank's systems, with this phase solid and later dashed">
       <defs><marker id="cxArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill={TEAL} /></marker></defs>
       <rect x="8" y="8" width="214" height="314" rx="12" fill="#f2eefa" stroke="#d9cdf3" />
-      <text x="20" y="28" fontSize="10" fontWeight="800" fill={VIOLET} letterSpacing="1">SEI PLATFORM</text>
+      <text x="20" y="28" fontSize="10" fontWeight="800" fill={VIOLET} letterSpacing="1">ACCOUNTING PLATFORM</text>
       {sei.map(([l, s2, tag], i) => (
         <g key={l}>
           <rect x="20" y={40 + i * 66} width="190" height="46" rx="8" fill="#fff" stroke={tag === "later" ? "#b8c4ce" : VIOLET} strokeDasharray={tag === "later" ? "5 4" : undefined} />
@@ -168,7 +168,7 @@ export function ContextPicture() {
         <g key={v}><rect x="312" y={78 + i * 36} width="136" height="28" rx="6" fill="#ffffff14" stroke="#a9c1de55" /><text x="380" y={96 + i * 36} fontSize="8.5" fill="#fff" textAnchor="middle">{v}</text></g>))}
       <text x="380" y="300" fontSize="8" fontWeight="700" fill="#8fd3c6" textAnchor="middle">~40 interfaces per business date</text>
       <rect x="538" y="8" width="214" height="314" rx="12" fill="#e6f4f2" stroke="#bfe3dc" />
-      <text x="550" y="28" fontSize="10" fontWeight="800" fill={TEAL} letterSpacing="1">BBH SYSTEMS</text>
+      <text x="550" y="28" fontSize="10" fontWeight="800" fill={TEAL} letterSpacing="1">BANK SYSTEMS</text>
       {bbh.map(([l, s2], i) => (
         <g key={l}>
           <rect x="550" y={40 + i * 54} width="190" height="42" rx="8" fill="#fff" stroke={i === 4 ? "#b8c4ce" : TEAL} strokeDasharray={i === 4 ? "5 4" : undefined} />
@@ -228,9 +228,9 @@ export function PlainPicture() {
 /* ---- The four doors: one slide per channel, in plain words ---- */
 export const DOORS = [
   ["File drop", "Inbound files", "every business day", "the day's positions file", "the file is complete, the columns are the ones promised, the counts add up", "the file is quarantined with a reason; nothing downstream reads a half file"],
-  ["Live message", "Events", "the instant something happens", "a transaction booked at SEI", "the message has the fields the contract names and is not a duplicate", "the message is parked and retried; the next ones keep flowing"],
+  ["Live message", "Events", "the instant something happens", "a transaction booked on the core platform", "the message has the fields the contract names and is not a duplicate", "the message is parked and retried; the next ones keep flowing"],
   ["App call", "APIs", "when a system asks a question", "a loader asking for its status", "the caller is allowed to ask, and the request is well formed", "the caller gets an error code and a reason, never a silent nothing"],
-  ["Outgoing file", "Outbound loaders", "when BBH sends to SEI", "a fee loader submission", "every row the business promised is in the file before it leaves", "the submission is held and shown; it is released when the rows are there"],
+  ["Outgoing file", "Outbound loaders", "when the bank sends instructions out", "a fee loader submission", "every row the business promised is in the file before it leaves", "the submission is held and shown; it is released when the rows are there"],
 ];
 export function DoorsPicture() {
   const label = (x, y, txt, opt = {}) => <text x={x} y={y} fontSize={opt.size || 10.5} fontWeight={opt.w || 600} fill={opt.c || NAVY} textAnchor={opt.a || "middle"} fontFamily="Inter, system-ui, sans-serif">{txt}</text>;
@@ -269,7 +269,7 @@ export const SLIDES = [
   { key: "without", chapter: "problem", kicker: "The problem today", title: "Without a hub", line: "Every interface is its own job: an RMJ schedule, a cron job, a script, a small application. Each carries its own translation, or none." },
   { key: "plain", chapter: "what", kicker: "In plain words", title: "The post office for your data", line: "One place every file, message and call passes through on its way from one system to another. It checks, translates, delivers and writes down what happened." },
   { key: "with", chapter: "how", kicker: "The hub itself", title: "One doorway, four channels", line: "Events, inbound files, APIs and outbound loaders come through one place that validates, translates, reconciles and publishes, and keeps the record." },
-  { key: "doors", chapter: "how", kicker: "The four doors", title: "Four doors, one building", line: "Data arrives four ways: a file dropped on a schedule, a message the instant something happens, a system asking a question, and a file BBH sends out. Each has its own door. Behind every door is the same floor." },
+  { key: "doors", chapter: "how", kicker: "The four doors", title: "Four doors, one building", line: "Data arrives four ways: a file dropped on a schedule, a message the instant something happens, a system asking a question, and a file the bank sends out. Each has its own door. Behind every door is the same floor." },
   { key: "does", chapter: "how", kicker: "Every movement", title: "Five things, to every movement", line: ROLE.line },
   { key: "governs", chapter: "how", kicker: "Kept under control", title: "One place to change, governed", line: "Contracts, transformations, interface impact and variance live in the hub; Lineage, Impact Analysis and Variance 360 read from it." },
   { key: "benefits", chapter: "benefits", kicker: "What the business gets", title: "Four things change", line: "Each one is a cost you pay today without noticing, because it is spread across many small jobs and many people." },
@@ -288,7 +288,7 @@ export default function HubSlides({ t, initial }) {
           <div style={{ fontSize: 11, color: sub, marginTop: 3, lineHeight: 1.45 }}>{b}</div>
         </div>))}
     </div>);
-  const VERB_LINES = { receive: "events, files, loader requests and API calls, each with a record", validate: "structure, counts and required fields, at the door", translate: "SEI's shapes into BBH's, by one set of versioned rules", reconcile: "rows promised against rows loaded; the date closes only when complete", publish: "one stable shape per consumer: PBDW, Pivotal, IMDS, SEI" };
+  const VERB_LINES = { receive: "events, files, loader requests and API calls, each with a record", validate: "structure, counts and required fields, at the door", translate: "the provider's shapes into the bank's, by one set of versioned rules", reconcile: "rows promised against rows loaded; the date closes only when complete", publish: "one stable shape per consumer: ledger, warehouse, client reporting, core platform" };
   const Verbs = () => (
     <div style={{ display: "grid", gridTemplateColumns: `repeat(${ROLE.verbs.length}, minmax(0,1fr))` }}>
       {ROLE.verbs.map((v, k) => (

@@ -9,11 +9,11 @@
 
 export const ROLE = {
   title: "CP Integration Hub",
-  line: "One controlled doorway for data between SEI and BBH, in both directions.",
+  line: "One controlled doorway for data between the accounting platform and the bank's systems, in both directions.",
   verbs: ["receive", "validate", "translate", "reconcile", "publish"],
-  sources: [["SEI Event Hub", "events, intraday"], ["SEI SWP files", "38 daily files"], ["SEI SWP APIs", "later"], ["BBH consumers", "loader requests"]],
-  lanes: [["Events", "SEI \u2192 BBH", "real-time"], ["Files", "SEI \u2192 BBH", "daily"], ["Loaders", "BBH \u2192 SEI", "push + poll"], ["APIs", "both", "later"]],
-  consumers: [["PBDW", "system of record"], ["Pivotal DB", "existing"], ["IMDS", "existing"], ["SEI", "loader submissions"], ["CP DW Canonical", "later"]],
+  sources: [["Event hub", "events, intraday"], ["Daily files", "38 a day"], ["Platform APIs", "later"], ["Internal consumers", "loader requests"]],
+  lanes: [["Events", "platform \u2192 bank", "real-time"], ["Files", "platform \u2192 bank", "daily"], ["Loaders", "bank \u2192 platform", "push + poll"], ["APIs", "both", "later"]],
+  consumers: [["General ledger", "system of record"], ["Data warehouse", "existing"], ["Client reporting", "existing"], ["Core platform", "loader submissions"], ["Canonical warehouse", "later"]],
 };
 
 export const USES = [
@@ -21,8 +21,8 @@ export const USES = [
   ["\u26A1", "Real-time", "Events arrive in micro-batches during the day; positions and transactions are current, not overnight."],
   ["\u25D0", "Event-based", "Each change is an event with a sequence; gaps and lag are measured, not guessed."],
   ["\u23F1", "Sensors and scheduling", "Sensors wait for a file or an event, schedules run the day, and a business date closes only when complete."],
-  ["\u2699", "Data transformation", "SEI's shapes become BBH's shapes once, in versioned rules: typed, checked, merged, published."],
-  ["\u2630", "Many consumers", "PBDW, Pivotal, IMDS and later the canonical warehouse read one published shape each."],
+  ["\u2699", "Data transformation", "The provider's shapes become the bank's shapes once, in versioned rules: typed, checked, merged, published."],
+  ["\u2630", "Many consumers", "The ledger, the warehouse, client reporting and later the canonical warehouse read one published shape each."],
 ];
 
 export const GOVERNS = [
@@ -33,12 +33,12 @@ export const GOVERNS = [
 ];
 
 export const SOLVES = [
-  ["Every system wired to every other", "One doorway. SEI's events, files and loaders meet BBH's systems in one place, so a change at either end is absorbed once, not once per connection."],
+  ["Every system wired to every other", "One doorway. The platform's events, files and loaders meet the bank's systems in one place, so a change at either end is absorbed once, not once per connection."],
   ["Nobody can say whether the day is complete", "Every movement has a record and a business date. A date closes only when every expected interface is in, loaded and reconciled."],
   ["Each consumer translates for itself", "One set of rules, versioned and tested in the hub. Consumers read a stable published shape; Lineage, Impact and Variance read the same rules."],
   ["Errors found by the consumer, after the fact", "Caught at the door with a reason code: quarantined, held or failed, never published short. Integration 360 shows what, where and why."],
 ];
-export const WITHOUT = { sources: ["SEI events", "SEI files", "SEI APIs", "BBH consumers"], destinations: ["PBDW", "Pivotal DB", "IMDS", "SEI"], line: "sixteen connections, sixteen translations, sixteen places to break; no one record of the day" };
+export const WITHOUT = { sources: ["Core banking events", "Custodian files", "Platform APIs", "Internal consumers"], destinations: ["General ledger", "Data warehouse", "Client reporting", "Core platform"], line: "sixteen connections, sixteen translations, sixteen places to break; no one record of the day" };
 
 export const I360 = {
   line: "Integration 360 - Run takes the place of Quality Guardrails, and the readiness view becomes Integration 360 - Design under Architecture. Run shows the same four signals, from the hub's own records, by interface and business date.",
