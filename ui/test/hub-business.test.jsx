@@ -32,7 +32,7 @@ ok(GOVERNS.length === 4 && SOLVES.length === 4 && SOLVES.every((s) => s.length =
 ok(/Integration 360 - Run/.test(I360.line) && I360.rows.length === 4, "Integration 360 - Run named as the replacement for Quality Guardrails");
 ok(PIPELINE.flow.length === 7 && PIPELINE.dag.length === 8 && STEP_DETAIL.length === 7 && DAG_DETAIL.length === 8 && STEP_DETAIL.map((s) => s.step).join() === PIPELINE.flow.map((f) => f[0]).join(), "the positions pipeline's own flow, DAG and step detail still line up (they feed the catalogue)");
 const lid = new Set(POSITIONS_LINEAGE.nodes.map((n) => n.id));
-ok(POSITIONS_LINEAGE.edges.every((e) => lid.has(e.from) && lid.has(e.to)) && SCENARIOS.length === 7, "the positions column graph is closed; the seven Guardrails cases exist");
+ok(POSITIONS_LINEAGE.edges.every((e) => lid.has(e.from) && lid.has(e.to)) && SCENARIOS.length === 10 && ["evt-001", "evt-002", "api-001"].every((id) => SCENARIOS.some((s) => s.id === id)), "the positions column graph is closed; the seven Guardrails cases plus two event cases and an API case exist");
 
 console.log("-- the error plays");
 const playProblems = [];
@@ -98,7 +98,7 @@ console.log("-- Integration 360 - Run: the pipelines");
 const chans = new Set(P.PIPELINES.map((p) => p.channel));
 ok(P.PIPELINES.length === 12 && chans.size === 4 && new Set(P.PIPELINES.map((p) => p.domain)).size === 2, "twelve pipelines across the four channels, accounting and non-accounting");
 const c = P.counts();
-ok(c.red === 6 && c.green === 5 && c.planned === 1, "status from the cases: six red, five green, one not yet live", JSON.stringify(c));
+ok(c.red === 8 && c.green === 2 && c.amber === 1 && c.planned === 1, "status from the cases: eight red, one warning, two green, one not yet live", JSON.stringify(c));
 const probs = [];
 for (const p of P.PIPELINES) {
   const v = P.pipelineView(p), ids = new Set(v.graph.nodes.map((n) => n.id));
@@ -108,7 +108,7 @@ for (const p of P.PIPELINES) {
 }
 ok(probs.length === 0, "every pipeline's column graph is closed and its cases land on real boxes and columns", probs.join());
 const list = renderToStaticMarkup(<PipelineCatalog t={tLight} />);
-ok((list.match(/data-pipeline="/g) || []).length === 12 && /12 pipelines/.test(list) && /6 failing/.test(list) && /data-pipeline-open="file-pos"/.test(list) && /data-record="soda-001"/.test(list), "the list shows all twelve with the counts; positions opens on its first case");
+ok((list.match(/data-pipeline="/g) || []).length === 12 && /12 pipelines/.test(list) && /8 failing/.test(list) && /data-pipeline-open="file-pos"/.test(list) && /data-record="soda-001"/.test(list), "the list shows all twelve with the counts; positions opens on its first case");
 const cash = renderToStaticMarkup(<PipelineCatalog t={tLight} initial={{ pipeline: "file-cash" }} />);
 ok(/What went wrong/.test(cash) && /The error/.test(cash) && /Where it happened/.test(cash) && /The issue, and what to do/.test(cash) && /expect_column_values_to_not_be_null/.test(cash) && /Intermediate <[^>]*>failed here/.test(cash) && /dbt_int/.test(cash) && /ACC-88213/.test(cash), "an open red pipeline says what, where and why: the rule, the step, the task, the rows");
 ok(/Where in the flow/.test(cash) && /Where in the data/.test(cash) && /data-failed="STG2:int_cash_balance:cash_balance_usd"/.test(cash) && /cash_balance_usd failed here/.test(cash) && (cash.match(/>upstream_failed<\/text>/g) || []).length === 2 && !/data-panel=/.test(cash) && !/Step \d of \d:/.test(cash) && !/Column lineage/.test(cash), "the flow and the task are painted, the failed column is marked in the wires, and there are no step panels or state diagrams here");
@@ -133,16 +133,16 @@ ok(tr.up.has("SRC:RECCASHACTIVITIES file:CASH_BALANCE_LOCAL") && tr.up.has("STG2
 const csv = wiresCsv(cashView.graph);
 ok(csv.split("\n").length === cashView.graph.edges.length + 1 && /^from_table,from_column,to_table,to_column,operation,label,rule/.test(csv), "export CSV: one row per column link");
 console.log("-- the bad records");
-ok(SCENARIOS.every((x) => x.records && (x.records.none || (x.records.rows && x.records.rows.length && x.records.columns[0] === "FILE_ROW_NUMBER" && x.records.rows.every((r) => r.length === x.records.columns.length) && x.records.bad.every((b) => x.records.columns.includes(b)) && x.records.table && x.records.total))),
-   "every case carries its bad records: the rows with the loader's row number, the failing field named, the table and the file total; or says why there are none");
+ok(SCENARIOS.every((x) => x.records && (x.records.none || (x.records.rows && x.records.rows.length && (x.records.kind ? x.records.title && x.records.unit && x.records.note : x.records.columns[0] === "FILE_ROW_NUMBER") && x.records.rows.every((r) => r.length === x.records.columns.length) && x.records.bad.every((b) => x.records.columns.includes(b)) && x.records.table && x.records.total))),
+   "every case carries its records: a file's rows by the loader's row number, or a box's events, or the day's calls, with the failing field named, the table and the total; or says why there are none");
 ok(/data-bad-records="ge-001"/.test(cash) && /Bad records from the file/.test(cash) && /row 2,114/.test(cash) && /row 12,090/.test(cash) && /RAW_REC_CASH_ACTIVITIES/.test(cash) && /FILE_REGISTRY_ID 4471/.test(cash) && /no FX rate for XPF/.test(cash) && /of 15,204 rows/.test(cash) && /copy as CSV/.test(cash),
    "the cash case lists its three bad rows by file row number from the RAW table, with the reason and the total");
 const noFile = renderToStaticMarkup(<PipelineCatalog t={tLight} initial={{ pipeline: "file-pos", scenario: "soda-001" }} />);
 ok(/data-bad-records="soda-001"/.test(noFile) && /No file arrived, so there are no records to show/.test(noFile) && !/copy as CSV/.test(noFile), "a missing file says there are no records, and why");
 const dup = renderToStaticMarkup(<PipelineCatalog t={tLight} initial={{ pipeline: "file-acct" }} />);
 ok(/row 3,310/.test(dup) && /row 3,311/.test(dup) && /8 more pairs/.test(dup) && /later amendment/.test(dup), "the duplicate-account case shows the pairs with the amendment sequence and how many more there are");
-const green = renderToStaticMarkup(<PipelineCatalog t={tLight} initial={{ pipeline: "evt-txn" }} />);
-ok(/data-healthy="evt-txn"/.test(green) && /Nothing wrong today/.test(green) && !/data-record=/.test(green) && !/data-bad-records=/.test(green) && !/failed here/.test(green), "a green pipeline says nothing is wrong, shows no bad records and its path clean");
+const green = renderToStaticMarkup(<PipelineCatalog t={tLight} initial={{ pipeline: "file-taxlot" }} />);
+ok(/data-healthy="file-taxlot"/.test(green) && /Nothing wrong today/.test(green) && !/data-record=/.test(green) && !/data-bad-records=/.test(green) && !/failed here/.test(green), "a green pipeline says nothing is wrong, shows no bad records and its path clean");
 ok(!/testbbh|apps\.ocp|https?:\/\/|CPACC|PBDWHDBT|\.internal|billing-sftp/.test(JSON.stringify(P.PIPELINES)), "no host, schema owner, link or address in the catalogue");
 
 console.log("-- live records from Airflow and dbt");
@@ -164,7 +164,7 @@ ok(/2 LIVE/.test(liveHtml) && /data-last-run/.test(liveHtml) && /business date 2
 const liveGreen = renderToStaticMarkup(<PipelineCatalog t={tLight} initial={{ pipeline: "evt-txn", live: LIVE }} />);
 ok(/data-healthy="evt-txn"/.test(liveGreen) && /The latest run success/.test(liveGreen), "a live green pipeline says its latest run was clean");
 const noLive = renderToStaticMarkup(<PipelineCatalog t={tLight} initial={{ pipeline: "file-cash", live: LIVE }} />);
-ok(/data-record="ge-001"/.test(noLive) && /illustrative/.test(noLive), "a pipeline that has not reported keeps its illustrative case and says so");
+ok(/data-record="ge-001"/.test(noLive) && !/data-last-run/.test(noLive), "a pipeline that has not reported keeps its illustrative case and shows no live run");
 const ing = fs.readFileSync(path.join(SRC, "..", "..", "api", "app", "routers_integration360.py"), "utf8"), main = fs.readFileSync(path.join(SRC, "..", "..", "api", "app", "main.py"), "utf8"), sql = fs.readFileSync(path.join(SRC, "..", "..", "sql", "90_integration360.sql"), "utf8");
 ok(/routers_integration360/.test(main) && /\/ingest\/airflow/.test(ing) && /\/ingest\/dbt/.test(ing) && /\/badrows/.test(ing) && /CREATE TABLE i360_run/.test(sql) && /CREATE TABLE i360_test/.test(sql) && /EXCEPTION_INIT\(e_exists, -955\)/.test(sql), "the API is mounted, the ingest endpoints exist, the tables are guarded");
 const cb = fs.readFileSync(path.join(SRC, "..", "..", "integration", "airflow", "i360_callbacks.py"), "utf8"), poll = fs.readFileSync(path.join(SRC, "..", "..", "integration", "poll", "i360_poller.py"), "utf8"), np = fs.readFileSync(path.join(SRC, "..", "..", "deploy", "openshift", "i360-allow-airflow.yaml"), "utf8");

@@ -19,7 +19,7 @@ const TODAY = "2026-11-27";
 console.log("-- dates and the synthetic history");
 const dates = businessDates(44, new Date("2026-11-27T12:00:00Z"));
 ok(dates.length === 44 && dates[dates.length - 1] === "2026-11-27" && dates[dates.length - 2] === "2026-11-26" && !dates.some((d) => [0, 6].includes(new Date(d + "T00:00:00Z").getUTCDay())), "44 business dates ending today, weekends skipped");
-const cash = PIPELINES.find((p) => p.id === "file-cash"), pos = PIPELINES.find((p) => p.id === "file-pos"), txn = PIPELINES.find((p) => p.id === "evt-txn");
+const cash = PIPELINES.find((p) => p.id === "file-cash"), pos = PIPELINES.find((p) => p.id === "file-pos"), txn = PIPELINES.find((p) => p.id === "file-taxlot");
 const hc = syntheticHistory(cash, dates), hp = syntheticHistory(pos, dates), ht = syntheticHistory(txn, dates);
 ok(hc[hc.length - 1].status === "red" && hc[hc.length - 1].cases.join() === "ge-001" && hc[hc.length - 1].bad_rows === 3 && hc[hc.length - 1].closed === "open" && hc.slice(0, -1).every((r) => r.status === "green"), "cash: red on the latest date with its case and three bad rows, green before");
 ok(hp[hp.length - 1].status === "red" && hp[hp.length - 2].status === "amber" && hp[hp.length - 2].cases.join() === "dbt-002", "positions: red today, the warning case the day before");
@@ -35,12 +35,12 @@ console.log("-- the dashboard numbers");
 const hist = mergeHistory(dates, null);
 const month = periodDates("month", TODAY, dates);
 const k = kpis(hist, month);
-ok(month.length === 20 && month[0] === "2026-11-02" && k.runs === 11 * 20 && k.failed === 6 && k.late === 6 && k.bad === 75 && k.live === 0 && k.planned === 1, "November: 20 business dates, 220 runs, 6 failed, 6 dates open, 75 bad records, nothing live yet", JSON.stringify(k));
+ok(month.length === 20 && month[0] === "2026-11-02" && k.runs === 11 * 20 && k.failed === 8 && k.late === 8 && k.bad === 80 && k.live === 0 && k.planned === 1, "November: 20 business dates, 220 runs, 8 failed, 8 dates open, 80 bad records, nothing live yet", JSON.stringify(k));
 ok(periodDates("day", TODAY, dates).length === 1 && periodDates("week", TODAY, dates).length === 5, "day and week periods");
-const att = attention(hist, month);
-ok(att.length === 7 && att[0].r.business_date === TODAY && att.every((a) => a.r.status !== "green") && att.some((a) => a.p.id === "file-cash" && /NULLs after the FX/.test(a.reason)) && att.some((a) => a.p.id === "file-pos" && a.r.status === "amber"), "needs attention: the six reds and the amber, newest first, each with its reason", att.map((a) => a.p.id + ":" + a.r.status).join());
+const att = attention(hist, month, 12);
+ok(att.length === 10 && att.some((a) => a.p.id === "evt-txn" && /TRANSACTION_CURRENCY/.test(a.reason)) && att.some((a) => a.p.id === "api-status" && /3 of 214/.test(a.reason)) && att.some((a) => a.p.id === "evt-acct" && a.r.status === "amber") && att[0].r.business_date === TODAY && att.every((a) => a.r.status !== "green") && att.some((a) => a.p.id === "file-cash" && /NULLs after the FX/.test(a.reason)) && att.some((a) => a.p.id === "file-pos" && a.r.status === "amber"), "needs attention: the six reds and the amber, newest first, each with its reason", att.map((a) => a.p.id + ":" + a.r.status).join());
 const board = dayBoard(hist, TODAY);
-ok(board.open && board.total === 11 && board.in === 5 && board.outstanding.length === 6 && board.channels.find((c) => c.ch === "file").total === 6, "the day's board: 11 pipelines, 5 in, 6 outstanding");
+ok(board.open && board.total === 11 && board.in === 3 && board.outstanding.length === 8 && board.channels.find((c) => c.ch === "file").total === 6 && board.outstanding.includes("Intraday transactions") && board.outstanding.includes("Loader status callback"), "the day's board: 11 pipelines, 3 in, 8 outstanding including the event and API pipelines");
 const g = gridRows(hist, month);
 ok(g.length === 12 && g[0].cells.length === 20 && g.find((r) => r.p.id === "api-lookup").cells.every((c) => c.status === "planned"), "the month grid: a row per pipeline, a cell per date, the planned API greyed");
 
@@ -54,7 +54,7 @@ ok(fmtDur(45) === "45 s" && fmtDur(660) === "11 min" && fmtDur(4000) === "1 h 7 
 
 console.log("-- the three levels render");
 const dash = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: {} }} />);
-ok(/data-level="dash"/.test(dash) && /data-kpis/.test(dash) && /data-attention/.test(dash) && /data-board/.test(dash) && /data-grid/.test(dash) && /November 2026/.test(dash) && (dash.match(/data-cell="/g) || []).length === 12 * 20 && /illustrative until the first run reports/.test(dash), "the dashboard: KPIs, needs attention, the day's board, the month grid with 240 cells, marked illustrative");
+ok(/data-level="dash"/.test(dash) && /data-kpis/.test(dash) && /data-attention/.test(dash) && /data-board/.test(dash) && /data-grid/.test(dash) && /November 2026/.test(dash) && (dash.match(/data-cell="/g) || []).length === 12 * 20 && !/illustrative/.test(dash) && /Intraday transactions/.test(dash) && /Loader status callback/.test(dash), "the dashboard: KPIs, needs attention with the event and API failures, the day's board, the month grid with 240 cells, no illustrative tag");
 ok(/aria-pressed="true"[^>]*>month</.test(dash) && /Cash balances/.test(dash) && /Dates still open/.test(dash), "month selected; the reds listed; the KPI labels");
 const dashQ = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { q: "xpf" } }} />);
 ok(/data-search-results/.test(dashQ) && /Results for &quot;xpf&quot;/.test(dashQ) && /Cash balances/.test(dashQ), "a search in the address shows its results");
@@ -74,5 +74,13 @@ const gr = fs.readFileSync(path.join(SRC, "Guardrails.jsx"), "utf8");
 ok(/Integration360Console/.test(gr) && /"Pipelines", "Overview"/.test(gr), "Integration 360 - Run opens on the console");
 ok(!/testbbh|apps\.ocp|https?:\/\/|CPACC|PBDWHDBT|\.internal/.test(fs.readFileSync(path.join(SRC, "Integration360Console.jsx"), "utf8") + fs.readFileSync(path.join(SRC, "integration360History.js"), "utf8")), "no host, schema owner or link in the console");
 
-if (BAD) { console.log(`\n${BAD} assertion(s) failed`); process.exit(1); }
 console.log("\nintegration360-console assertions pass");
+
+console.log("-- events and API runs show their records");
+const evRun = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-30T12:00:00Z", query: { p: "evt-txn", d: "2026-11-30" } }} />);
+ok(/data-level="run"/.test(evRun) && /data-bad-records="evt-001"/.test(evRun) && /Events in the box/.test(evRun) && /EV-5531-884200/.test(evRun) && /TX-20261130-0412/.test(evRun) && (evRun.match(/data-row-status="bad"/g) || []).length === 2 && (evRun.match(/data-row-status="ok"/g) || []).length === 6 && /404 more, all LOADED/.test(evRun) && /TRANSACTION_CURRENCY empty/.test(evRun), "the events run lists the events in the box by offset, event id and key, the two failed ones marked with their reason");
+const apiRun = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-30T12:00:00Z", query: { p: "api-status", d: "2026-11-30" } }} />);
+ok(/data-bad-records="api-001"/.test(apiRun) && /API calls on this date/.test(apiRun) && /status=PARTIAL processed=1180/.test(apiRun) && /unknown status PARTIAL/.test(apiRun) && /COMPLETED is terminal/.test(apiRun) && (apiRun.match(/data-row-status="bad"/g) || []).length === 3 && />202</.test(apiRun) && />400</.test(apiRun) && />409</.test(apiRun) && /206 more, all 202/.test(apiRun) && !/https?:\/\//.test(apiRun), "the API run lists the calls with method, route, request, HTTP status, response, latency and outcome; the three rejected ones marked; no URL");
+const acRun = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-30T12:00:00Z", query: { p: "evt-acct", d: "2026-11-27" } }} />);
+ok(/data-bad-records="evt-002"/.test(acRun) && /MISSING/.test(acRun) && /91,377/.test(acRun) && /held of/.test(acRun), "the account events warning shows the gap: the missing sequence and the events that waited");
+if (BAD) { console.log(`\n${BAD} assertion(s) failed`); process.exit(1); }

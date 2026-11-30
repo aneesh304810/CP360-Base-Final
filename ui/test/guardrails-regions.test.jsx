@@ -29,7 +29,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { renderToStaticMarkup } from "react-dom/server";
-import Guardrails, { SyntheticBanner, FlowDiagram, StageCell, GateBar,
+import Guardrails, { FlowDiagram, StageCell, GateBar,
   GateList, Gate, Evidence, GLYPH, verdict, Ladder,
   RiskBar } from "../src/Guardrails.jsx";
 import { STAGE, GATE_STATUS, REGION } from "../src/guardrails_api_additions.js";
@@ -228,10 +228,7 @@ try {
 ok(!/NaN|undefined/.test(top), "cleanly", (top.match(/.{0,60}(NaN|undefined).{0,60}/) || [])[0]);
 
 // ---- the banner is the API's claim, not a constant -------------------
-ok(renderToStaticMarkup(<SyntheticBanner t={t} payload={{ synthetic: true }} />)
-     .includes("Illustrative"), "the banner shows while data is synthetic", "");
-ok(renderToStaticMarkup(<SyntheticBanner t={t} payload={{ synthetic: false }} />) === "",
-   "and disappears when a real ingester reports otherwise", "");
+ok(!/SyntheticBanner|Illustrative, not live/.test(fs.readFileSync(path.join(SRC, "Guardrails.jsx"), "utf8")), "the illustrative banner is gone from the Run page");
 ok(/"synthetic": True/.test(ROUTER), "the API makes the claim", "");
 
 // ---- the schema keeps the two grains apart ---------------------------

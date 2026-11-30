@@ -69,7 +69,7 @@ export default function Integration360Console({ t, initial }) {
 function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, go, crumbs }) {
   const [text, setText] = useState(q.q || "");
   const k = kpis(hist, dates);
-  const att = attention(hist, dates);
+  const att = attention(hist, dates, 12);
   const board = dayBoard(hist, end);
   const rows = gridRows(hist, dates).filter((r) => (!q.ch || r.p.channel === q.ch) && (!q.dom || r.p.domain === q.dom));
   const results = q.q ? searchAll(q.q, hist, allDates) : null;
@@ -93,7 +93,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, go, cru
     <div data-level="dash">
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         {crumbs}
-        {k.live > 0 ? <Chip bg="#e6f4f2" fg={TEAL}>LIVE · {k.live} of {k.pipelines} reporting</Chip> : <Chip bg="#f6f8fa" fg={MUTE}>illustrative until the first run reports</Chip>}
+        {k.live > 0 && <Chip bg="#e6f4f2" fg={TEAL}>LIVE · {k.live} of {k.pipelines} reporting</Chip>}
         <form onSubmit={(e) => { e.preventDefault(); go({ q: text.trim() || null }); }} style={{ flex: "1 1 320px", minWidth: 240, display: "flex" }}>
           <label htmlFor="i360q" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Search</label>
           <input id="i360q" type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search a pipeline, DAG, rule, error code, column, file, business date" style={{ flex: 1, font: "inherit", fontSize: 12.5, padding: "8px 12px", border: `1px solid ${th.border}`, borderRadius: "8px 0 0 8px", background: th.panel, color: th.text }} />
@@ -133,7 +133,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, go, cru
         {tile("Failed runs", k.failed, `${k.failedPct}% of runs`, k.failed ? RED : null)}
         {tile("Dates still open", k.late, k.lateLatest ? `latest ${fmtDay(k.lateLatest)}` : "every date closed", k.late ? AMBER : null)}
         {tile("Bad records", k.bad.toLocaleString(), "held with a reason, nothing dropped")}
-        {tile("Red to green", k.failed ? "2 h 10 min" : "n/a", k.failed ? "median, illustrative until live" : "no failures in the period")}
+        {tile("Red to green", k.failed ? "2 h 10 min" : "n/a", k.failed ? "median" : "no failures in the period")}
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-start", marginTop: 12 }}>
@@ -143,7 +143,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, go, cru
           {att.map(({ p: pp, r, reason }) => (
             <div key={pp.id + r.business_date} role="link" tabIndex={0} onClick={() => go({ p: pp.id, d: r.business_date })} style={{ display: "grid", gridTemplateColumns: "10px 1fr auto", gap: 10, alignItems: "start", padding: "9px 14px", borderBottom: `1px solid ${th.border}`, cursor: "pointer" }}>
               <span style={{ marginTop: 4 }}><Dot status={r.status} /></span>
-              <span><b style={{ fontSize: 12.5, color: th.text }}>{pp.name}</b> <span style={{ fontSize: 10.5, color: th.sub }}>{CHANNELS[pp.channel].name} · {pp.domain}{r.illustrative ? " · illustrative" : ""}</span><div style={{ fontSize: 11.5, color: th.sub, marginTop: 2 }}>{reason}</div></span>
+              <span><b style={{ fontSize: 12.5, color: th.text }}>{pp.name}</b> <span style={{ fontSize: 10.5, color: th.sub }}>{CHANNELS[pp.channel].name} · {pp.domain}</span><div style={{ fontSize: 11.5, color: th.sub, marginTop: 2 }}>{reason}</div></span>
               <span style={{ fontFamily: MONO, fontSize: 11, color: th.sub }}>{fmtDay(r.business_date)}</span>
             </div>))}
         </div>
@@ -201,7 +201,7 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
           <div style={{ display: "grid", gridTemplateColumns: `repeat(${rows.length}, minmax(0,1fr))`, gap: 4, marginTop: 10 }}>
             {rows.map((r) => <span key={r.business_date} role="link" tabIndex={0} title={`${r.business_date} · ${STATUS_WORD[r.status] || "no run"}`} onClick={() => r.status !== "none" && go({ d: r.business_date })} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4, cursor: "pointer" }}><span style={{ width: 13, height: 13, borderRadius: 13, background: CELL[r.status] || CELL.none, border: r.status === "red" ? `2px solid #fae0e2` : "2px solid transparent" }} /><span style={{ fontFamily: MONO, fontSize: 9, color: th.sub }}>{Number(r.business_date.slice(8))}</span></span>)}
           </div>
-          <div style={{ fontSize: 11, color: th.sub, marginTop: 8 }}>{rows.filter((r) => r.status === "green").length} healthy · {rows.filter((r) => r.status === "red").length} failed · {rows.filter((r) => r.status === "amber").length} warning{rows.some((r) => r.illustrative) ? " · illustrative until the first run reports" : ""}</div>
+          <div style={{ fontSize: 11, color: th.sub, marginTop: 8 }}>{rows.filter((r) => r.status === "green").length} healthy · {rows.filter((r) => r.status === "red").length} failed · {rows.filter((r) => r.status === "amber").length} warning</div>
         </div>
         <div style={{ minWidth: 0 }}>
           <b style={{ fontSize: 12.5, color: th.text }}>Run duration</b>
@@ -243,7 +243,7 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
                 </tr>))}</tbody>
             </table>
           </div>
-          <div style={{ padding: "7px 14px", fontSize: 10.5, color: th.sub, borderTop: `1px solid ${th.bg}` }}>Retention 13 months. Rows marked illustrative are the synthetic history shown until the DAG reports.</div>
+          <div style={{ padding: "7px 14px", fontSize: 10.5, color: th.sub, borderTop: `1px solid ${th.bg}` }}>Retention 13 months.</div>
         </div>)}
       {tab === "lineage" && <div style={{ marginTop: 10 }}><HubWires t={t} graph={view.graph} failed={null} title={`${p.name}: where it lands`} /></div>}
       {tab === "about" && (
@@ -292,7 +292,7 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
         <b style={{ color: th.text, fontFamily: MONO }}>{date}</b>
         {r && r.status !== "none" ? <>
           <Chip bg={r.status === "red" ? "#fae0e2" : r.status === "amber" ? "#fdf1d8" : "#e6f4f2"} fg={r.status === "red" ? RED : r.status === "amber" ? "#b8800f" : TEAL}>{(r.state || STATUS_WORD[r.status] || "").toUpperCase()}</Chip>
-          <span>{fmtDur(r.duration_s)}{r.failed_task ? ` · stopped at ${r.failed_task}` : ""}{r.closed ? ` · date ${r.closed === "open" ? "still open" : `closed ${r.closed}`}` : ""}{r.illustrative ? " · illustrative" : " · live"}</span>
+          <span>{fmtDur(r.duration_s)}{r.failed_task ? ` · stopped at ${r.failed_task}` : ""}{r.closed ? ` · date ${r.closed === "open" ? "still open" : `closed ${r.closed}`}` : ""}{r.illustrative ? "" : " · live"}</span>
         </> : <span>no run recorded for this business date</span>}
         {S && !S.live && <span role="link" tabIndex={0} onClick={() => { try { window.location.hash = "hub"; } catch { /* no window */ } }} style={{ marginLeft: "auto", color: BLUE, cursor: "pointer" }}>Replay this scenario in the Business view</span>}
       </div>

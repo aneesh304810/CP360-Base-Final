@@ -67,7 +67,6 @@ export default function Guardrails({ t, selection }) {
     <div>
       <SectionHeader t={t}>{"Integration 360 \u00b7 Run"}</SectionHeader>
 
-      <SyntheticBanner t={t} payload={rels} />
 
       <div style={{ display: "flex", borderBottom: `1px solid ${t.border}`,
         marginBottom: 18, overflowX: "auto" }}>
@@ -92,19 +91,6 @@ export default function Guardrails({ t, selection }) {
       {tab === "PROD" && <Production t={t} rels={rels} selection={selection} />}
     </div>
   );
-}
-
-/* ------------------------------------------------------------ banner */
-export function SyntheticBanner({ t, payload }) {
-  if (!payload || payload.synthetic !== true) return null;
-  return (
-    <div style={{ background: t.warningBg, border: `1px solid ${t.border}`,
-      borderLeft: `3px solid ${t.warning}`, borderRadius: t.radius.md,
-      padding: "9px 14px", marginBottom: 14, fontSize: 12 }}>
-      <b style={{ color: t.warning }}>Illustrative, not live.</b> No build or
-      gate here came from a real run — no Jenkins hookup yet. The shapes match
-      what Jenkins, dbt, Great Expectations and Airflow publish.
-    </div>);
 }
 
 /* =================================================== OVERVIEW ======== */

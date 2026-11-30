@@ -76,7 +76,7 @@ export function PipelineList({ t, open, onOpen, live }) {
     <div data-list="pipelines">
       <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", marginBottom: 10, fontSize: 11.5, color: th.sub }}>
         <b style={{ color: th.text }}>{PIPELINES.length} pipelines</b>
-        {nLive > 0 ? <Chip bg="#e6f4f2" fg={TEAL}>{nLive} LIVE</Chip> : <Chip bg="#f6f8fa" fg={MUTE}>illustrative until the first run reports</Chip>}
+        {nLive > 0 && <Chip bg="#e6f4f2" fg={TEAL}>{nLive} LIVE</Chip>}
         {["green", "red", "amber", "planned"].filter((k) => c[k]).map((k) => <span key={k} style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><Dot status={k} /> {c[k]} {STATUS_WORD[k]}</span>)}
         <span style={{ marginLeft: "auto" }}>click a pipeline to open it</span>
       </div>
@@ -124,7 +124,7 @@ export function PipelineHeader({ t, p, status, L, compact }) {
         <Chip bg="#eaf1fb" fg={BLUE}>{ch.name}</Chip>
         <Chip bg={p.domain === "Accounting" ? "#e6f4f2" : "#f2eefa"} fg={p.domain === "Accounting" ? TEAL : "#6d3ac0"}>{p.domain}</Chip>
         <span style={{ fontSize: 11, fontWeight: 700, color: STATUS_COLOR[status] }}>{STATUS_WORD[status]}</span>
-        {L ? <Chip bg="#e6f4f2" fg={TEAL}>LIVE</Chip> : <Chip bg="#f6f8fa" fg={MUTE}>illustrative</Chip>}
+        {L && <Chip bg="#e6f4f2" fg={TEAL}>LIVE</Chip>}
         {L && <span data-last-run style={{ fontSize: 10.5, color: th.sub }}>last run {lastRun}{L.failed_tasks && L.failed_tasks.length ? ` · ${L.failed_tasks.length} task${L.failed_tasks.length === 1 ? "" : "s"} failed` : ""}{L.failing && L.failing.length ? ` · ${L.failing.length} check${L.failing.length === 1 ? "" : "s"} failing` : ""}</span>}
         <span style={{ marginLeft: "auto", fontSize: 11, color: th.sub }}>{p.source} <span style={{ color: TEAL }}>{"→"}</span> {p.destination}{" · "}{p.cadence}</span>
       </div>
@@ -204,12 +204,18 @@ export function Record({ t, p, view, S, cases, onPickCase, L }) {
           <div style={{ marginTop: 6, color: TEAL, fontWeight: 600 }}>{S.i360}</div>
           <table style={{ borderCollapse: "collapse", fontSize: 10, fontFamily: MONO, marginTop: 8 }}>
             <thead><tr>{Object.keys(S.sample[0]).map((k) => <th key={k} style={{ textAlign: "left", color: th.sub, padding: "2px 8px 3px 0", fontWeight: 600 }}>{k}</th>)}</tr></thead>
-            <tbody>{S.sample.map((r, i) => <tr key={i}>{Object.values(r).map((v, j) => <td key={j} style={{ padding: "2px 8px 2px 0", color: /^null$|MISSING|REORG/.test(String(v)) ? RED : th.text }}>{String(v)}</td>)}</tr>)}</tbody>
+            <tbody>{S.sample.map((r, i) => <tr key={i}>{Object.values(r).map((v, j) => <td key={j} style={{ padding: "2px 8px 2px 0", color: /^null$|MISSING|REORG|FAILED|REJECTED|WAITING|^4\d\d$|^5\d\d$/.test(String(v)) ? RED : th.text }}>{String(v)}</td>)}</tr>)}</tbody>
           </table></div>, TEAL)}
       </div>
     </div>);
 }
 
+/** Words that mark an event or a call as the bad one in its list. */
+const BAD_WORD = /FAILED|MISSING|REJECTED|WAITING|^4\d\d$|^5\d\d$/;
+const PROSE = new Set(["reason", "request", "response"]);
+const nBad = (R) => R.rows.filter((r) => r.some((v, j) => R.bad.includes(R.columns[j]) && BAD_WORD.test(String(v)))).length;
+
+/** The records behind a case: the bad rows of a file, the events in a box, or the API calls of the day. */
 export function BadRecords({ t, S }) {
   const th = useTheme(t);
   if (!S || !S.records) return null;
@@ -218,21 +224,21 @@ export function BadRecords({ t, S }) {
   return (
     <div data-bad-records={S.id} style={{ border: `1px solid ${th.border}`, borderLeft: `6px solid ${RED}`, borderRadius: 10, marginTop: 12, background: th.panel, overflow: "hidden" }}>
       <div style={{ display: "flex", gap: 10, alignItems: "center", padding: "10px 14px", borderBottom: `1px solid ${th.border}`, flexWrap: "wrap" }}>
-        <b style={{ fontSize: 12.5, color: th.text }}>Bad records from the file</b>
-        {R.rows && <><span style={{ fontSize: 11, color: th.sub }}><b style={{ color: RED }}>{S.bad.toLocaleString()}</b> of {R.total.toLocaleString()} rows{R.more ? ` · showing ${R.rows.length}, ${R.more}` : ""}</span>
+        <b style={{ fontSize: 12.5, color: th.text }}>{R.title || "Bad records from the file"}</b>
+        {R.rows && <><span style={{ fontSize: 11, color: th.sub }}><b style={{ color: S.bad ? RED : "#b8800f" }}>{S.bad ? S.bad.toLocaleString() : nBad(R).toLocaleString()}</b> {S.bad ? "of" : "held of"} {R.total.toLocaleString()} {R.unit || "rows"}{R.more ? ` · showing ${R.rows.length}, ${R.more}` : ""}</span>
           <span style={{ fontSize: 10.5, color: th.sub, fontFamily: MONO }}>{R.table}{" · "}{R.registry}</span>
           <span role="button" tabIndex={0} onClick={copyCsv} style={{ marginLeft: "auto", fontSize: 10.5, fontWeight: 700, padding: "4px 10px", borderRadius: 5, border: `1px solid ${th.border}`, cursor: "pointer", color: th.text }}>copy as CSV</span></>}
       </div>
       {R.none ? <div style={{ padding: "12px 14px", fontSize: 12, color: th.text }}>{R.none}</div> : (
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11, fontFamily: MONO }}>
-            <thead><tr>{R.columns.map((c) => <th key={c} style={{ textAlign: "left", padding: "6px 10px", color: th.sub, fontWeight: 700, fontSize: 9.5, textTransform: c === "reason" ? "uppercase" : "none", letterSpacing: c === "reason" ? 0.4 : 0, borderBottom: `1px solid ${th.border}`, background: R.bad.includes(c) ? "#fae0e2" : "transparent" }}>{c}</th>)}</tr></thead>
-            <tbody>{R.rows.map((r, i) => (
-              <tr key={i}>{r.map((v, j) => { const c = R.columns[j]; const isBad = R.bad.includes(c) || /^null$/.test(String(v)); return (
-                <td key={j} style={{ padding: "6px 10px", borderBottom: `1px solid ${th.border}`, color: isBad ? RED : c === "reason" ? th.sub : th.text, fontWeight: isBad ? 700 : j === 0 ? 400 : 500, fontFamily: c === "reason" ? "inherit" : MONO, fontSize: 11, background: isBad ? "#fae0e21a" : "transparent" }}>{j === 0 ? `row ${Number(v).toLocaleString()}` : String(v)}</td>); })}</tr>))}</tbody>
+            <thead><tr>{R.columns.map((c) => <th key={c} style={{ textAlign: "left", padding: "6px 10px", color: th.sub, fontWeight: 700, fontSize: 9.5, textTransform: PROSE.has(c) ? "uppercase" : "none", letterSpacing: PROSE.has(c) ? 0.4 : 0, borderBottom: `1px solid ${th.border}`, background: R.bad.includes(c) && !R.kind ? "#fae0e2" : "transparent" }}>{c}</th>)}</tr></thead>
+            <tbody>{R.rows.map((r, i) => { const rowBad = R.kind && r.some((v, j) => R.bad.includes(R.columns[j]) && BAD_WORD.test(String(v))); return (
+              <tr key={i} data-row-status={R.kind ? (rowBad ? "bad" : "ok") : undefined}>{r.map((v, j) => { const c = R.columns[j]; const isBad = R.kind ? (R.bad.includes(c) && BAD_WORD.test(String(v))) : (R.bad.includes(c) || /^null$/.test(String(v))); return (
+                <td key={j} style={{ padding: "6px 10px", borderBottom: `1px solid ${th.border}`, color: isBad ? RED : PROSE.has(c) ? th.sub : th.text, fontWeight: isBad ? 700 : j === 0 ? 400 : 500, fontFamily: PROSE.has(c) ? "inherit" : MONO, fontSize: 11, background: isBad || rowBad ? "#fae0e21a" : "transparent", maxWidth: c === "response" || c === "request" ? 320 : undefined, whiteSpace: c === "response" || c === "request" || c === "reason" ? "normal" : "nowrap" }}>{j === 0 && !R.kind ? `row ${Number(v).toLocaleString()}` : String(v)}</td>); })}</tr>); })}</tbody>
           </table>
         </div>)}
-      {R.rows && <div style={{ padding: "6px 14px 10px", fontSize: 10.5, color: th.sub }}>Row numbers are the loader's FILE_ROW_NUMBER, so each record is found in the file and in RAW. The rows are kept with their reason; nothing is dropped.</div>}
+      {R.rows && <div style={{ padding: "6px 14px 10px", fontSize: 10.5, color: th.sub }}>{R.note || "Row numbers are the loader's FILE_ROW_NUMBER, so each record is found in the file and in RAW. The rows are kept with their reason; nothing is dropped."}</div>}
     </div>);
 }
 

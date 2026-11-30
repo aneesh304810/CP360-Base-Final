@@ -176,7 +176,7 @@ export const PIPELINES = [
         ...["transaction_id", "transaction_type", "trade_date", "settlement_date", "transaction_currency"].map((c) => [`C:stg_transaction_header.${c}`, "C:stg_transaction_header.dq_status_cd", "merge", "required", "PASS unless any required field is null"]), ["C:stg_transaction_header.dq_status_cd", "C:stg_transaction_header.dq_fail_reason_cds", "direct", ""],
         ["C:stg_transaction_header.transaction_id", "C:int_transaction.transaction_id", "direct", "", "PASS rows only"], ["C:stg_transaction_header.portfolio_id", "C:int_transaction.account_id", "merge", "join", "portfolio to account through stg_portfolio"], ["C:stg_transaction_header.amount", "C:int_transaction.amount", "direct"], ["C:stg_transaction_header.trade_date", "C:int_transaction.trade_date", "direct"],
         ["C:int_transaction.transaction_id", "T:TRANSACTION_KEY", "ren", "surrogate", "PBDW key from the sequence"], ["C:int_transaction.account_id", "T:ACCOUNT_ID", "phys"], ["C:int_transaction.amount", "T:AMOUNT", "phys"], ["C:int_transaction.trade_date", "T:TRADE_DATE", "phys"]] },
-    focus: "C:stg_transaction_header.amount", cases: [] },
+    focus: "C:stg_transaction_header.amount", cases: [CASE("evt-001", 4, 4, "C:stg_transaction_header.transaction_currency")] },
 
   { id: "evt-acct", dag_id: "swp_account_events", name: "Account changes", channel: "event", domain: "Non-accounting", source: "SEI SDC Event Hub", destination: "IMDS, PBDW", cadence: "continuous micro-batches", volume: "about 2k events a day", owner: "CP Data Ops", consumers: ["IMDS", "PBDW"],
     business: "When an account opens, closes, changes name, base currency or disposition method at SEI, BBH's reference data follows the same day, so onboarding, statements and entitlements work from the current picture.",
@@ -192,7 +192,7 @@ export const PIPELINES = [
         ...["account_number", "account_display_name", "account_id", "account_base_currency", "default_disposition_method"].map((c) => [`C:stg_account.${c}`, "C:stg_account.dq_status_cd", "merge", "required"]), ["C:stg_account.dq_status_cd", "C:stg_account.dq_fail_reason_cds", "direct"],
         ["C:stg_account.account_id", "C:int_account.account_id", "direct", "", "PASS rows only; merge key"], ["C:stg_account.account_number", "C:int_account.account_number", "direct"], ["C:stg_account.account_number", "C:int_account.client_id", "merge", "join", "through stg_client_account_link"], ["C:stg_account.account_base_currency", "C:int_account.base_currency", "direct"],
         ["C:int_account.account_id", "T:ACCOUNT_ID", "phys"], ["C:int_account.account_number", "T:ACCOUNT_NUMBER", "phys"], ["C:int_account.base_currency", "T:BASE_CCY", "ren", "renamed"]] },
-    focus: "C:int_account.account_id", cases: [] },
+    focus: "C:int_account.account_id", cases: [CASE("evt-002", 1, 1, "S:SEQUENCE")] },
 
   { id: "file-pos", dag_id: "swp_positions_processing", name: "End-of-day positions", channel: "file", domain: "Accounting", source: "SEI SWP file EOD_POSITIONS", destination: "IMDS holding", cadence: "daily, standby to the events", volume: "about 210k rows a day", owner: "CP Data Ops", consumers: ["IMDS", "PBDW"], files: 38,
     business: "The authoritative end-of-day position per account and instrument, the baseline the daily reconciliation and the client valuations are measured against.",
@@ -279,7 +279,7 @@ export const PIPELINES = [
         ["L:caller", "L:decision", "direct", "", "authenticated and within the rate limit"],
         ["C:submission_status.status", "C:submission.current_status", "merge", "derived", "latest by source precedence: poll over notify; terminal never regresses"], ["C:submission_status.source", "C:submission.current_status", "merge", ""], ["C:submission.current_status", "C:submission.terminal", "direct", "", "PROCESSED, REJECTED, RESPONDED, STATUS_UNRESOLVED"],
         ["C:submission_status.message_id", "T:http_status", "direct", "202", "after the durable write"], ["C:submission_status.submission_id", "T:correlation_id", "phys"]] },
-    focus: "C:submission.current_status", cases: [] },
+    focus: "C:submission.current_status", cases: [CASE("api-001", 2, 2, "C:submission_status.status")] },
 
   { id: "api-lookup", dag_id: "", name: "Account lookup (SWP API)", channel: "api", domain: "Non-accounting", source: "BBH screens (call SEI through the gateway)", destination: "the calling screen", cadence: "on demand", volume: "not yet", owner: "Integration Hub", consumers: ["CP 360", "Operations screens"], planned: true,
     business: "Later: look up an account's current state at SEI on demand instead of waiting for the next file or event. Not Day 1.",
