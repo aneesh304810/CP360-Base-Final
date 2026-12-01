@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { ROLE, USES, GOVERNS } from "./hubBusiness.js";
+import { DOCS_SLIDES, LoaderFlow, LOADER_GUARANTEES, RegistryStates, REGISTRY_RULES, DbtLayers, ONE_ROW, CODE_GAPS } from "./HubDocsSlides.jsx";
 
 // HubSlides: the business view as a short presentation in four chapters.
 // The problem (the tower story, why now, the world without a hub), what it is
@@ -263,7 +264,7 @@ export const BENEFITS = [
   ["New connections plug in", "Another private road: a new script, a new schedule, a new person who knows it.", "Register the system with the hub. Its channel, checks and translation already exist."],
   ["It is governed", "Who owns a feed and what changed when lives in people's heads.", "Owner, rules and every change are recorded; Code Review 360 reviews, Lineage and Impact read the same rules."],
 ];
-export const CHAPTERS = [["problem", "The problem"], ["what", "What it is"], ["how", "CP Integration Hub"], ["benefits", "What you get"], ["appendix", "Appendix"]];
+export const CHAPTERS = [["problem", "The problem"], ["what", "What it is"], ["how", "CP Integration Hub"], ["benefits", "What you get"], ["appendix", "Appendix"], ["docs", "Documentation"]];
 
 export const SLIDES = [
   { key: "without", chapter: "problem", kicker: "The problem today", title: "Without a hub", line: "Every interface is its own job: an RMJ schedule, a cron job, a script, a small application. Each carries its own translation, or none." },
@@ -274,6 +275,7 @@ export const SLIDES = [
   { key: "governs", chapter: "how", kicker: "Kept under control", title: "One place to change, governed", line: "Contracts, transformations, interface impact and variance live in the hub; Lineage, Impact Analysis and Variance 360 read from it." },
   { key: "benefits", chapter: "benefits", kicker: "What the business gets", title: "Four things change", line: "Each one is a cost you pay today without noticing, because it is spread across many small jobs and many people." },
   { key: "story", chapter: "appendix", kicker: "The story", title: "The Tower and the Hub", line: "An airport that grew one gate at a time, and the control tower that made it an airport. Every part of the picture is a part of the hub." },
+  ...DOCS_SLIDES,
 ];
 
 export default function HubSlides({ t, initial }) {
@@ -317,14 +319,14 @@ export default function HubSlides({ t, initial }) {
       <div role="tablist" aria-label="chapters" style={{ display: "grid", gridTemplateColumns: CHAPTERS.map((c) => (c[0] === "appendix" ? "minmax(0,.8fr)" : "minmax(0,1fr)")).join(" "), background: NAVY }}>
         {CHAPTERS.map(([ck, cl], k) => { const on = ck === S.chapter, first = SLIDES.findIndex((x) => x.chapter === ck), n = SLIDES.filter((x) => x.chapter === ck).length; return (
           <span key={ck} role="tab" aria-selected={on} tabIndex={0} onClick={() => setI(first)} data-chapter-tab={ck}
-            style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", cursor: "pointer", color: on ? "#fff" : "#8fa3bb", background: on ? "#16224a" : "transparent", borderBottom: `3px solid ${on ? TEAL : "transparent"}`, fontSize: 11.5, fontWeight: on ? 800 : 600, letterSpacing: .4, textTransform: "uppercase" }}>
-            <span style={{ width: 18, height: 18, borderRadius: 9, background: on ? TEAL : "#2a3a66", color: "#fff", display: "grid", placeItems: "center", fontSize: 10, fontWeight: 800 }}>{k + 1}</span>{cl}
-            <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 600, whiteSpace: "nowrap", color: on ? "#a9c1de" : "#5f6f8f" }}>{n} slide{n === 1 ? "" : "s"}</span>
+            style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", cursor: "pointer", minWidth: 0, color: on ? "#fff" : "#8fa3bb", background: on ? "#16224a" : "transparent", borderBottom: `3px solid ${on ? TEAL : "transparent"}`, fontSize: 11, fontWeight: on ? 800 : 600, letterSpacing: .4, textTransform: "uppercase" }}>
+            <span style={{ width: 18, height: 18, borderRadius: 9, flex: "0 0 auto", background: on ? TEAL : "#2a3a66", color: "#fff", display: "grid", placeItems: "center", fontSize: 10, fontWeight: 800 }}>{k + 1}</span><span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{cl}</span>
+            {on && <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 600, whiteSpace: "nowrap", color: "#a9c1de" }}>{n} slide{n === 1 ? "" : "s"}</span>}
           </span>); })}
       </div>
       <div style={{ display: "flex", alignItems: "flex-end", gap: 16, padding: "18px 22px 12px", borderBottom: `1px solid ${border}` }}>
         <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", color: S.chapter === "problem" ? RED : S.chapter === "appendix" ? MUTE : TEAL }}>{CHAPTERS.find((c) => c[0] === S.chapter)[1]} · {S.kicker}</div>
+          <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", color: S.chapter === "problem" ? RED : S.chapter === "appendix" || S.chapter === "docs" ? MUTE : TEAL }}>{CHAPTERS.find((c) => c[0] === S.chapter)[1]} · {S.kicker}</div>
           <h2 style={{ fontSize: 24, fontWeight: 800, color: text, margin: "2px 0 4px" }}>{S.title}</h2>
           <div style={{ fontSize: 13, color: sub, maxWidth: 820, lineHeight: 1.5 }}>{S.line}</div>
         </div>
@@ -410,6 +412,43 @@ export default function HubSlides({ t, initial }) {
                 <div>Technical view: the design, piece by piece</div>
               </div>
             </div>
+          </div>)}
+        {S.key === "loader" && (
+          <div>
+            <div style={{ border: `1px solid ${border}`, borderRadius: 12, padding: 10, background: "#fff" }}><LoaderFlow /></div>
+            <Tiles rows={LOADER_GUARANTEES} cols={4} />
+          </div>)}
+        {S.key === "registry" && (
+          <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1fr", gap: 14 }}>
+            <div>
+              <div style={{ border: `1px solid ${border}`, borderRadius: 12, padding: 10, background: "#fff" }}><RegistryStates /></div>
+              <div style={{ marginTop: 10, padding: "12px 14px", borderRadius: 10, background: NAVY, color: "#fff", fontSize: 12.5, lineHeight: 1.5 }}><b>Why it matters.</b> Idempotency is a unique key on file name and business date plus a row lock while a file is claimed. Whatever the loader finds in that row decides what happens next.</div>
+            </div>
+            <ol style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "grid", gap: 8, alignContent: "start" }}>
+              {REGISTRY_RULES.map(([state, rule, verb]) => (
+                <li key={state} style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 8, padding: "9px 12px", border: `1px solid ${border}`, borderRadius: 8, background: panel, alignItems: "start" }}>
+                  <span><b style={{ fontSize: 12, color: text, fontFamily: "ui-monospace, Menlo, monospace" }}>found {state}</b><div style={{ fontSize: 11.5, color: sub, lineHeight: 1.5, marginTop: 2 }}>{rule}</div></span>
+                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: .6, textTransform: "uppercase", color: /stop|retry/.test(verb) ? "#8e1b2b" : TEAL, whiteSpace: "nowrap" }}>{verb}</span>
+                </li>))}
+            </ol>
+          </div>)}
+        {S.key === "dbt" && (
+          <div>
+            <div style={{ border: `1px solid ${border}`, borderRadius: 12, padding: 10, background: "#fff" }}><DbtLayers /></div>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: .8, color: TEAL, margin: "14px 0 0" }}>FOLLOW ONE ROW · A TRANSACTION HEADER ON 27 NOVEMBER</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 10, marginTop: 8 }}>
+              {ONE_ROW.map(([k, h, b], i) => (
+                <div key={k} style={{ border: `1px solid ${border}`, borderLeft: `4px solid ${i === 5 ? RED : TEAL}`, borderRadius: 8, padding: "9px 12px", background: panel }}>
+                  <div style={{ fontSize: 10, color: sub, fontFamily: "ui-monospace, Menlo, monospace" }}>{k}</div>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: text, marginTop: 2 }}>{h}</div>
+                  <div style={{ fontSize: 11.5, color: sub, lineHeight: 1.5, marginTop: 2 }}>{b}</div>
+                </div>))}
+            </div>
+          </div>)}
+        {S.key === "gaps" && (
+          <div>
+            <Tiles rows={CODE_GAPS} cols={3} />
+            <div style={{ marginTop: 12, padding: "12px 14px", borderRadius: 10, background: NAVY, color: "#fff", fontSize: 12.5, lineHeight: 1.5 }}><b>Where the hub design picks up.</b> These are the sensor, completeness, date-close and observability steps of the CP Integration Hub, and what Integration 360 shows by pipeline and business date: which file is in, which is late, which row failed and why.</div>
           </div>)}
         {S.key === "with" && <><div style={{ border: `1px solid ${TEAL}`, borderRadius: 12, padding: 10, background: "#fff" }}><WithHub /></div><Callouts rows={WITH_HUB.callouts} /></>}
         {S.key === "does" && <><Verbs /><Tiles rows={USES} icon /></>}
