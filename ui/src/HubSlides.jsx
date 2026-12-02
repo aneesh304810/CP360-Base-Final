@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { ROLE, USES, GOVERNS } from "./hubBusiness.js";
+import { DEVSECOPS, DEVSECOPS_SLIDE, DirectPicture, SharedPicture } from "./HubDevSecOpsSlide.jsx";
 import { DOCS_SLIDES, LoaderFlow, LOADER_GUARANTEES, RegistryStates, REGISTRY_RULES, DbtLayers, ONE_ROW, CODE_GAPS } from "./HubDocsSlides.jsx";
 
 // HubSlides: the business view as a short presentation in four chapters.
@@ -275,6 +276,7 @@ export const SLIDES = [
   { key: "governs", chapter: "how", kicker: "Kept under control", title: "One place to change, governed", line: "Contracts, transformations, interface impact and variance live in the hub; Lineage, Impact Analysis and Variance 360 read from it." },
   { key: "benefits", chapter: "benefits", kicker: "What the business gets", title: "Four things change", line: "Each one is a cost you pay today without noticing, because it is spread across many small jobs and many people." },
   { key: "story", chapter: "appendix", kicker: "The story", title: "The Tower and the Hub", line: "An airport that grew one gate at a time, and the control tower that made it an airport. Every part of the picture is a part of the hub." },
+  DEVSECOPS_SLIDE,
   ...DOCS_SLIDES,
 ];
 
@@ -282,8 +284,8 @@ export default function HubSlides({ t, initial }) {
   const border = t.border || "#d9dee3", sub = t.sub || "#4a5560", text = t.text || "#1a1a1a", panel = t.panel || "#fff";
   const [i, setI] = useState(Math.max(0, Math.min(SLIDES.length - 1, initial?.slide ?? 0)));
   const S = SLIDES[i];
-  const Callouts = ({ rows, bad }) => (
-    <div style={{ display: "grid", gridTemplateColumns: `repeat(${rows.length}, minmax(0,1fr))`, gap: 10, marginTop: 12 }}>
+  const Callouts = ({ rows, bad, cols }) => (
+    <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols || rows.length}, minmax(0,1fr))`, gap: 10, marginTop: cols ? 0 : 12 }}>
       {rows.map(([h, b]) => (
         <div key={h} style={{ border: `1px solid ${border}`, borderTop: `4px solid ${bad ? RED : TEAL}`, borderRadius: 8, padding: "10px 12px", background: panel }}>
           <div style={{ fontSize: 12, fontWeight: 800, color: bad ? "#8e1b2b" : TEAL }}>{bad ? "✖" : "✔"} {h}</div>
@@ -411,6 +413,23 @@ export default function HubSlides({ t, initial }) {
                 <div>Error handling tab: each failure, replayed</div>
                 <div>Technical view: the design, piece by piece</div>
               </div>
+            </div>
+          </div>)}
+        {S.key === "devsecops" && (
+          <div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1.25fr", gap: 14 }}>
+              <div style={{ border: `1px solid ${border}`, borderTop: `5px solid ${RED}`, borderRadius: 12, padding: "10px 12px", background: "#fff" }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}><b style={{ fontSize: 13, color: text }}>{DEVSECOPS.recommended[0]}</b><span style={{ fontSize: 11, color: sub }}>{DEVSECOPS.recommended[1]}</span></div>
+                <DirectPicture />
+              </div>
+              <div style={{ border: `1px solid ${border}`, borderTop: `5px solid ${TEAL}`, borderRadius: 12, padding: "10px 12px", background: "#fff" }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}><b style={{ fontSize: 13, color: text }}>{DEVSECOPS.ours[0]}</b><span style={{ fontSize: 11, color: sub }}>{DEVSECOPS.ours[1]}</span></div>
+                <SharedPicture />
+              </div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginTop: 12 }}>
+              <div><div style={{ fontSize: 11, fontWeight: 800, letterSpacing: .8, color: TEAL, marginBottom: 6 }}>WHY WE TOOK IT</div><Callouts rows={DEVSECOPS.pros} cols={2} /></div>
+              <div><div style={{ fontSize: 11, fontWeight: 800, letterSpacing: .8, color: "#8e1b2b", marginBottom: 6 }}>WHAT IT COSTS, AND HOW WE HANDLE IT</div><Callouts rows={DEVSECOPS.cons} bad cols={2} /></div>
             </div>
           </div>)}
         {S.key === "loader" && (
