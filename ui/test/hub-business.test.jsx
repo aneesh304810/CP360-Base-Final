@@ -13,6 +13,7 @@ import HubDesign from "../src/HubDesign.jsx";
 import HubErrorPlay from "../src/HubErrorPlay.jsx";
 import HubSlides, { SLIDES, CHAPTERS, PLAIN, DOORS, BENEFITS, WITHOUT_HUB, WITH_HUB, STORY } from "../src/HubSlides.jsx";
 import { DEVSECOPS, DEVSECOPS_SLIDE } from "../src/HubDevSecOpsSlide.jsx";
+import HubQuarantine, { CLASSES, RULE, DECIDE, DAY, DAY_COLUMNS, EXCEPTION_FLOW, EXCEPTIONS, EXCEPTION_COLUMNS, EXCEPTION_NEEDS } from "../src/HubQuarantine.jsx";
 import { DOCS_SLIDES, LOADER_STEPS, LOADER_EXITS, REGISTRY_RULES, DBT_LAYERS, ONE_ROW, CODE_GAPS } from "../src/HubDocsSlides.jsx";
 import { PLAYS, MOOD } from "../src/hubErrorPlays.js";
 import { ROLE, USES, GOVERNS, SOLVES, WITHOUT, I360, PIPELINE, STEP_DETAIL, DAG_DETAIL, POSITIONS_LINEAGE, SCENARIOS, businessMarkdown } from "../src/hubBusiness.js";
@@ -205,5 +206,13 @@ ok(/Without a hub/.test(asBusiness) && /data-chapter-tab="appendix"/.test(asBusi
 store["cp360-hub-view"] = "technical";
 ok(!/data-chapter-tab=/.test(renderToStaticMarkup(<HubDesign t={tLight} />)), "and opens on the technical view otherwise");
 
+
+console.log("-- error handling and quarantine: the design");
+ok(CLASSES.map((c) => c.key).join() === "reject,hold,exception" && RULE.length === 4 && DECIDE.length === 4 && EXCEPTION_FLOW.length === 5 && EXCEPTION_NEEDS.length === 4, "three classes, four rules, four questions, a five-step exception flow, four design needs");
+ok(DAY.length === 14 && DAY.every((r) => r.length === DAY_COLUMNS.length && ["reject", "hold"].includes(r[2])) && DAY.filter((r) => r[2] === "reject").length === 5 && DAY.filter((r) => r[2] === "hold").length === 9, "the accounting day: fourteen cases, five rejected whole, nine held by row, every row complete");
+ok(EXCEPTIONS.length === 7 && EXCEPTIONS.every((r) => r.length === EXCEPTION_COLUMNS.length) && EXCEPTIONS.every((r) => /publishes|held at the gate|Loads and publishes/i.test(r[2])), "seven business exceptions, each complete, none quarantined: the row publishes as sent or is held at the gate as a guard");
+const qz = renderToStaticMarkup(<HubBusiness t={tLight} initial={{ tab: "Error handling" }} />);
+ok(/data-section="quarantine"/.test(qz) && /data-class="reject"/.test(qz) && /data-class="hold"/.test(qz) && /data-class="exception"/.test(qz) && /Reject the file, hold the row, or raise the exception/.test(qz) && (qz.match(/data-rule="reject"/g) || []).length === 5 && (qz.match(/data-rule="hold"/g) || []).length === 9 && /End-of-day positions/.test(qz) && /no FX rate|no rate for the currency/.test(qz) && /Trade booked to the wrong account/.test(qz) && /Prior-period handling/.test(qz) && /The option to resist/.test(qz) && /data-play="quarantine"/.test(qz), "the Error handling tab carries the plays and, below them, the design section: the three classes, the rules, the accounting day table, the business exceptions and what Integration 360 needs");
+ok(!/testbbh|apps\.ocp|https?:\/\/|CPACC|PBDWHDBT|2483|\.internal|billing-sftp|SEI|BBH/.test(fs.readFileSync(path.join(SRC, "HubQuarantine.jsx"), "utf8")), "the quarantine section names no host, schema owner, link, port or house name");
 if (BAD) { console.log(`\n${BAD} assertion(s) failed`); process.exit(1); }
 console.log("\nhub-business assertions pass");

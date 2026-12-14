@@ -3,6 +3,7 @@ import { SectionHeader } from "./AppShell.jsx";
 import HubWires from "./HubWires.jsx";
 import HubErrorPlay from "./HubErrorPlay.jsx";
 import HubSlides from "./HubSlides.jsx";
+import HubQuarantine from "./HubQuarantine.jsx";
 import { PLAYS } from "./hubErrorPlays.js";
 import { ROLE, SEVERITY_COLOR, businessMarkdown } from "./hubBusiness.js";
 import { PIPELINES, CHANNELS, byChannel, counts, statusOf, STATUS_COLOR, STATUS_WORD, pipelineView } from "./hubPipelines.js";
@@ -346,6 +347,7 @@ export default function HubBusiness({ t, initial }) {
       {tab === "Error handling" && <div data-tab="errors">
         <H t={t} hint="pick a scenario and watch it play: where it goes wrong, how the hub handles it, how it is replayed">Error handling</H>
         <HubErrorPlay t={t} initial={initial?.play ? { play: initial.play, frame: initial.frame, running: initial.running } : undefined} />
+        <HubQuarantine t={t} />
       </div>}
     </div>);
 }
