@@ -61,7 +61,7 @@ export default function Integration360Console({ t, initial }) {
     </div>);
 
   if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} />;
-  if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} />;
+  if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} />;
   return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} go={go} crumbs={crumbs} />;
 }
 
@@ -181,8 +181,14 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, go, cru
 }
 
 /* ------------------------------------------------------------------ level 2: pipeline */
-function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs }) {
+function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit }) {
   const view = useMemo(() => pipelineView(p), [p]);
+  // the live column lineage from Integration 360: the manifest's edges with the day's held rows, failing tests, file state and drift on the columns
+  const [lineage, setLineage] = useState(lineageInit && p.dag_id ? lineageInit[p.dag_id] || null : null);
+  useEffect(() => {
+    if (tab !== "lineage" || !p.dag_id || lineage || lineageInit) return;
+    integration360Api.lineage(p.dag_id).then((g) => setLineage(g && g.available && g.nodes && g.nodes.length ? g : { available: false })).catch(() => setLineage({ available: false }));
+  }, [tab, p.dag_id]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = (hist[p.id] || []).slice(-20);
   const L = live && live.dags && p.dag_id ? live.dags[p.dag_id] : null;
   const status = L ? L.status : rows[rows.length - 1] ? (rows[rows.length - 1].status === "none" ? statusOf(p) : rows[rows.length - 1].status) : statusOf(p);
@@ -245,7 +251,29 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
           </div>
           <div style={{ padding: "7px 14px", fontSize: 10.5, color: th.sub, borderTop: `1px solid ${th.bg}` }}>Retention 13 months.</div>
         </div>)}
-      {tab === "lineage" && <div style={{ marginTop: 10 }}><HubWires t={t} graph={view.graph} failed={null} title={`${p.name}: where it lands`} /></div>}
+      {tab === "lineage" && (lineage && lineage.available ? (
+        <div data-live-lineage style={{ marginTop: 10 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8, fontSize: 11.5, color: th.sub }}>
+            <Chip bg="#e6f4f2" fg={TEAL}>LIVE · dbt manifest {String(lineage.manifest_hash || "").slice(0, 8)}</Chip>
+            <span>business date <b style={{ fontFamily: MONO, color: th.text }}>{lineage.business_date}</b></span>
+            {[["held_rows", "rows held", RED], ["held_columns", "columns holding", RED], ["failing_tests", "tests failing", RED], ["warning_tests", "tests warning", AMBER],
+              ["files_quarantined", "files quarantined", RED], ["files_absent", "files absent", AMBER], ["drift_columns", "columns drifted", AMBER]].map(([k, l, c]) =>
+              (lineage.summary && lineage.summary[k]) ? <Chip key={k} bg={c === RED ? "#fae0e2" : "#fdf1d8"} fg={c === RED ? RED : "#b8800f"}>{lineage.summary[k]} {l}</Chip> : null)}
+            {lineage.summary && lineage.summary.unresolved_models && lineage.summary.unresolved_models.length > 0 && <span>· {lineage.summary.unresolved_models.length} model(s) resolved at table level only</span>}
+          </div>
+          <HubWires t={t} graph={lineage} failed={lineage.focus || null} title={`${p.name}: the columns, with ${lineage.business_date}'s bad data on them`} />
+          {lineage.focus && (() => { const n = lineage.nodes.find((x) => x.id === lineage.focus); return n ? (
+            <div data-lineage-focus style={{ marginTop: 8, fontSize: 12, color: th.text }}>
+              <b style={{ fontFamily: MONO }}>{n.table}.{n.column}</b>{n.bad ? <> · <span style={{ color: RED }}>{n.bad.toLocaleString()} rows held</span>{n.reason ? <span style={{ color: th.sub }}> ({n.reason})</span> : null}</> : null}
+              {n.test ? <> · test {n.test.name} <span style={{ color: n.test.status === "fail" ? RED : "#b8800f" }}>{n.test.status}{n.test.failures != null ? ` (${n.test.failures})` : ""}</span></> : null}
+              {n.file ? <> · file {n.file.status}{n.file.error_code ? ` ${n.file.error_code}` : ""}</> : null}{n.drift ? <> · {n.drift}</> : null}
+            </div>) : null; })()}
+        </div>
+      ) : (
+        <div style={{ marginTop: 10 }}>
+          {lineage && !lineage.available && <div style={{ fontSize: 11.5, color: th.sub, marginBottom: 6 }}>No dbt manifest read by Integration 360 yet; showing the designed wiring.</div>}
+          <HubWires t={t} graph={view.graph} failed={null} title={`${p.name}: where it lands`} />
+        </div>))}
       {tab === "about" && (
         <div data-about style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: 12 }}>
           <div style={{ fontSize: 12.5, color: th.text, lineHeight: 1.5, marginBottom: 8 }}>{p.business}</div>

@@ -74,6 +74,29 @@ const gr = fs.readFileSync(path.join(SRC, "Guardrails.jsx"), "utf8");
 ok(/Integration360Console/.test(gr) && /"Pipelines", "Overview"/.test(gr), "Integration 360 - Run opens on the console");
 ok(!/testbbh|apps\.ocp|https?:\/\/|CPACC|PBDWHDBT|\.internal/.test(fs.readFileSync(path.join(SRC, "Integration360Console.jsx"), "utf8") + fs.readFileSync(path.join(SRC, "integration360History.js"), "utf8")), "no host, schema owner or link in the console");
 
+// the Lineage tab with a live graph from Integration 360: the manifest's columns, the day's held rows on the column that held them, the focus set there
+const liveGraph = { available: true, manifest_hash: "abc123def456", business_date: "2026-11-27", stage_labels: { SRC: "File", STG1: "RAW", STG2: "Staging and intermediate", DWH: "Marts" },
+  focus: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", summary: { held_rows: 3, held_columns: 1, failing_tests: 0, warning_tests: 1, files_quarantined: 0, files_absent: 0, drift_columns: 0, unresolved_models: ["model.hub.stg_opaque"] },
+  nodes: [
+    { id: "SRC:RECCASHACTIVITIES:CURRENCY_CODE", stage: "SRC", table: "RECCASHACTIVITIES", column: "CURRENCY_CODE", type: "text", length: null, status: "mapped", file: { status: "ARCHIVED", error_code: null } },
+    { id: "STG1:RAW_REC_CASH_ACTIVITIES:CURRENCY_CODE", stage: "STG1", table: "RAW_REC_CASH_ACTIVITIES", column: "CURRENCY_CODE", type: null, length: null, status: "mapped" },
+    { id: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", stage: "STG2", table: "STG_CASH_ACTIVITY", column: "CURRENCY_CODE", type: null, length: null, status: "held", bad: 3, reason: "MISSING_CURRENCY_CODE", required: true, test: { status: "warn", name: "accepted_values_currency", failures: 3 } },
+    { id: "STG2:STG_CASH_ACTIVITY:DQ_STATUS_CD", stage: "STG2", table: "STG_CASH_ACTIVITY", column: "DQ_STATUS_CD", type: null, length: null, status: "mapped" },
+    { id: "DWH:HOLDING_CASH:CURRENCY", stage: "DWH", table: "HOLDING_CASH", column: "CURRENCY", type: null, length: null, status: "mapped" }],
+  edges: [
+    { from: "SRC:RECCASHACTIVITIES:CURRENCY_CODE", to: "STG1:RAW_REC_CASH_ACTIVITIES:CURRENCY_CODE", kind: "direct", label: "", transform: "loaded as text, exactly as sent" },
+    { from: "STG1:RAW_REC_CASH_ACTIVITIES:CURRENCY_CODE", to: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", kind: "trim", label: "", transform: "UPPER · TRIM" },
+    { from: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", to: "STG2:STG_CASH_ACTIVITY:DQ_STATUS_CD", kind: "merge", label: "required", transform: "PASS unless any required field is null" },
+    { from: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", to: "DWH:HOLDING_CASH:CURRENCY", kind: "phys", label: "", transform: "" }],
+  stats: { chains: 1, masters: 1, fan_in: 0, targets: 1 } };
+const linLive = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: liveGraph } }} />);
+ok(/data-live-lineage/.test(linLive) && /LIVE · dbt manifest abc123de/.test(linLive) && /3 rows held/.test(linLive) && /1 tests warning/.test(linLive) && /resolved at table level only/.test(linLive),
+  "the Lineage tab with a live graph: the manifest chip, the day's counts, the unresolved note", linLive.slice(0, 300));
+ok(/data-wires=/.test(linLive) && /STG_CASH_ACTIVITY/.test(linLive) && /HOLDING_CASH/.test(linLive) && /data-failed="STG2:STG_CASH_ACTIVITY:CURRENCY_CODE"/.test(linLive) && /data-lineage-focus/.test(linLive) && /MISSING_CURRENCY_CODE/.test(linLive) && /accepted_values_currency/.test(linLive),
+  "the live graph draws the manifest's tables, the held column is the failed one, and the focus line names the reason and the test", linLive.slice(0, 300));
+const linNone = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: { available: false } } }} />);
+ok(/No dbt manifest read by Integration 360 yet/.test(linNone) && /RAW_REC_CASH_ACTIVITIES/.test(linNone), "without a manifest the designed wiring stays, with a note");
+
 console.log("\nintegration360-console assertions pass");
 
 console.log("-- events and API runs show their records");
