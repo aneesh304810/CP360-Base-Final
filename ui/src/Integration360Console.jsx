@@ -4,6 +4,7 @@ import { integration360Api } from "./integration360Api.js";
 import { PipelineHeader, RunDetail, useLiveCases, Chip, Dot, H } from "./HubBusiness.jsx";
 import HubWires from "./HubWires.jsx";
 import { FlowStrip, DagStrip } from "./HubBusiness.jsx";
+import LiveDag, { derivationOf } from "./LiveDag.jsx";
 import { businessDates, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur, fmtDay, fmtMonth } from "./integration360History.js";
 
 // Integration 360 console: three levels with an address each.
@@ -62,8 +63,8 @@ export default function Integration360Console({ t, initial }) {
       {p && q.d && <><span style={{ color: "#9aa7b2" }}>{"›"}</span><span style={{ fontWeight: 700, fontFamily: MONO }}>{q.d}</span></>}
     </div>);
 
-  if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} />;
-  if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} />;
+  if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} />;
+  if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} />;
   return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} go={go} crumbs={crumbs} />;
 }
 
@@ -211,8 +212,19 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
 }
 
 /* ------------------------------------------------------------------ level 2: pipeline */
-function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit }) {
+/** The deployed DAG from Integration 360 for a pipeline and business date; null until it answers, {available:false} when Airflow is not connected. */
+function useLiveDag(p, date, dagInit, want) {
+  const [dag, setDag] = useState(dagInit && p.dag_id ? dagInit[p.dag_id] || null : null);
+  useEffect(() => {
+    if (!want || !p.dag_id || dag || dagInit) return;
+    integration360Api.dag(p.dag_id, date ? { business_date: date } : {}).then((d) => setDag(d && d.available ? d : { available: false, reason: d && d.reason })).catch(() => setDag({ available: false }));
+  }, [want, p.dag_id, date]); // eslint-disable-line react-hooks/exhaustive-deps
+  return dag;
+}
+
+function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit, dagInit }) {
   const view = useMemo(() => pipelineView(p), [p]);
+  const dag = useLiveDag(p, null, dagInit, tab === "about");
   // the live column lineage from Integration 360: the manifest's edges with the day's held rows, failing tests, file state and drift on the columns
   const [lineage, setLineage] = useState(lineageInit && p.dag_id ? lineageInit[p.dag_id] || null : null);
   useEffect(() => {
@@ -297,6 +309,15 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
               <b style={{ fontFamily: MONO }}>{n.table}.{n.column}</b>{n.bad ? <> · <span style={{ color: RED }}>{n.bad.toLocaleString()} rows held</span>{n.reason ? <span style={{ color: th.sub }}> ({n.reason})</span> : null}</> : null}
               {n.test ? <> · test {n.test.name} <span style={{ color: n.test.status === "fail" ? RED : "#b8800f" }}>{n.test.status}{n.test.failures != null ? ` (${n.test.failures})` : ""}</span></> : null}
               {n.file ? <> · file {n.file.status}{n.file.error_code ? ` ${n.file.error_code}` : ""}</> : null}{n.drift ? <> · {n.drift}</> : null}
+              {(() => { const steps = derivationOf(lineage, lineage.focus); return steps.length ? (
+                <div data-derivation style={{ marginTop: 6, display: "grid", gap: 3 }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 800, color: th.sub, textTransform: "uppercase", letterSpacing: 0.4 }}>How it is derived, file to here</div>
+                  {steps.map((s, i) => <div key={i} style={{ display: "grid", gridTemplateColumns: "minmax(140px, 0.6fr) 1.6fr", gap: 10, fontSize: 11.5 }}>
+                    <span style={{ fontFamily: MONO, color: th.text }}>{s.to}{s.label ? <span style={{ color: th.sub }}> · {s.label}</span> : null}</span>
+                    <span style={{ fontFamily: MONO, color: s.expression ? th.text : th.sub, wordBreak: "break-word" }}>{s.expression ? `= ${s.expression}` : s.transform}{s.expression && s.transform && s.transform !== "1:1" ? <span style={{ color: th.sub, fontFamily: "inherit" }}> ({s.transform})</span> : null}</span>
+                  </div>)}
+                  <div style={{ fontSize: 10.5, color: th.sub }}>each line is that column's own expression from the compiled dbt model, read from the manifest; filters, joins and the rest of the model's SQL are not kept</div>
+                </div>) : null; })()}
             </div>) : null; })()}
         </div>
       ) : (
@@ -308,18 +329,23 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
         <div data-about style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: 12 }}>
           <div style={{ fontSize: 12.5, color: th.text, lineHeight: 1.5, marginBottom: 8 }}>{p.business}</div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0,1fr))", gap: 10, fontSize: 11, marginBottom: 8 }}>{[["From", p.source], ["To", p.destination], ["How", `${CHANNELS[p.channel].dir} · ${p.cadence}`], ["Volume", p.volume], ["Read by", p.consumers.join(", ")]].map(([k2, v]) => <div key={k2}><div style={{ fontSize: 9.5, fontWeight: 800, color: th.sub, textTransform: "uppercase", letterSpacing: 0.4 }}>{k2}</div><div style={{ color: th.text }}>{v}</div></div>)}</div>
-          <FlowStrip view={view} f={-1} /><DagStrip view={view} fd={-1} />
+          <FlowStrip view={view} f={-1} />
+          {dag && dag.available ? <LiveDag t={th} dag={dag} title="The DAG as deployed" /> : <>
+            <DagStrip view={view} fd={-1} />
+            <div style={{ fontSize: 11, color: th.sub, marginTop: 4 }}>{dag && !dag.available ? `Designed flow shown; the deployed DAG is not readable yet${dag.reason ? ` (${dag.reason})` : ""}. Connect Airflow's metadata database or REST API in Integration 360 - Admin.` : "Designed flow; the deployed DAG appears here once Integration 360 reads Airflow."}</div>
+          </>}
         </div>)}
     </div>);
 }
 
 /* ------------------------------------------------------------------ level 3: run */
-function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings, go, crumbs }) {
+function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings, go, crumbs, dagInit }) {
   const view = useMemo(() => pipelineView(p), [p]);
   const rows = hist[p.id] || [];
   const r = rows.find((x) => x.business_date === date) || null;
   const L = live && live.dags && p.dag_id ? live.dags[p.dag_id] : null;
   const liveForDate = L && L.run && L.run.business_date === date ? L : null;
+  const dag = useLiveDag(p, date, dagInit, !!liveForDate);
   useEffect(() => {
     if (!liveForDate || !p.dag_id || findings[p.dag_id + ":" + date]) return;
     integration360Api.findings(p.dag_id, { business_date: date }).then((res) => setFindings((f) => ({ ...f, [p.dag_id + ":" + date]: res.findings || [] }))).catch(() => {});
@@ -354,6 +380,7 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
         </> : <span>no run recorded for this business date</span>}
         {S && !S.live && <span role="link" tabIndex={0} onClick={() => { try { window.location.hash = "hub"; } catch { /* no window */ } }} style={{ marginLeft: "auto", color: BLUE, cursor: "pointer" }}>Replay this scenario in the Business view</span>}
       </div>
+      {dag && dag.available && <div data-run-dag style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}><LiveDag t={th} dag={dag} title="What ran, task by task" compact /></div>}
       <RunDetail t={t} p={p} view={view} S={S} cases={cases} onPickCase={setScen} L={liveForDate} folded />
       <div data-notes style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${th.border}` }}><b style={{ fontSize: 12.5, color: th.text }}>Notes on this run</b><span style={{ fontSize: 11, color: th.sub }}>kept with the run; shown in History</span></div>

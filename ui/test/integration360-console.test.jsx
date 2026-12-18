@@ -85,8 +85,8 @@ const liveGraph = { available: true, manifest_hash: "abc123def456", business_dat
     { id: "DWH:HOLDING_CASH:CURRENCY", stage: "DWH", table: "HOLDING_CASH", column: "CURRENCY", type: null, length: null, status: "mapped" }],
   edges: [
     { from: "SRC:RECCASHACTIVITIES:CURRENCY_CODE", to: "STG1:RAW_REC_CASH_ACTIVITIES:CURRENCY_CODE", kind: "direct", label: "", transform: "loaded as text, exactly as sent" },
-    { from: "STG1:RAW_REC_CASH_ACTIVITIES:CURRENCY_CODE", to: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", kind: "trim", label: "", transform: "UPPER · TRIM" },
-    { from: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", to: "STG2:STG_CASH_ACTIVITY:DQ_STATUS_CD", kind: "merge", label: "required", transform: "PASS unless any required field is null" },
+    { from: "STG1:RAW_REC_CASH_ACTIVITIES:CURRENCY_CODE", to: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", kind: "trim", label: "", transform: "UPPER · TRIM", expression: "UPPER(TRIM(CURRENCY_CODE))" },
+    { from: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", to: "STG2:STG_CASH_ACTIVITY:DQ_STATUS_CD", kind: "merge", label: "required", transform: "PASS unless any required field is null", expression: "CASE WHEN CURRENCY_CODE IS NULL THEN 'FAIL' ELSE 'PASS' END" },
     { from: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", to: "DWH:HOLDING_CASH:CURRENCY", kind: "phys", label: "", transform: "" }],
   stats: { chains: 1, masters: 1, fan_in: 0, targets: 1 } };
 const linLive = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: liveGraph } }} />);
@@ -94,6 +94,25 @@ ok(/data-live-lineage/.test(linLive) && /LIVE · dbt manifest abc123de/.test(lin
   "the Lineage tab with a live graph: the manifest chip, the day's counts, the unresolved note", linLive.slice(0, 300));
 ok(/data-wires=/.test(linLive) && /STG_CASH_ACTIVITY/.test(linLive) && /HOLDING_CASH/.test(linLive) && /data-failed="STG2:STG_CASH_ACTIVITY:CURRENCY_CODE"/.test(linLive) && /data-lineage-focus/.test(linLive) && /MISSING_CURRENCY_CODE/.test(linLive) && /accepted_values_currency/.test(linLive),
   "the live graph draws the manifest's tables, the held column is the failed one, and the focus line names the reason and the test", linLive.slice(0, 300));
+ok(/data-derivation/.test(linLive) && /How it is derived, file to here/.test(linLive) && /= UPPER\(TRIM\(CURRENCY_CODE\)\)/.test(linLive) && /\(UPPER · TRIM\)/.test(linLive) && /loaded as text, exactly as sent/.test(linLive) && !/CASE WHEN/.test(linLive),
+  "under the focus, the column's own expression at each step up to the file; the DQ status's expression belongs to another column and is not shown", linLive.slice(0, 300));
+// the About tab and the run page with the deployed DAG from Integration 360: levels, states, selector and models; the designed strip only when Airflow is not readable
+const liveDag = { available: true, dag_id: "swp_cash_processing", source: "serialized_dag", schedule: "0 4 * * 1-5", levels: 4, doc: "Cash: files in, RAW, staging, marts.",
+  tasks: [{ task_id: "discover_work_items", task_type: "PythonOperator", downstream: ["process_file"], level: 0, state: "success", tries: 1, instances: 1, mapped: 0, models: [] },
+          { task_id: "process_file", task_type: "PythonOperator", downstream: ["completeness_and_sla"], level: 1, state: "failed", tries: 2, instances: 3, mapped: 3, error_code: "TRAILER_COUNT_MISMATCH", models: [] },
+          { task_id: "completeness_and_sla", task_type: "PythonOperator", downstream: ["dbt_build"], level: 2, state: null, instances: 0, mapped: 0, models: [] },
+          { task_id: "dbt_build", task_type: "BashOperator", downstream: [], level: 3, state: "upstream_failed", selector: "tag:stg+", models: ["stg_cash_activity", "int_cash_balance"], doc: "Builds staging and after." }],
+  edges: [["discover_work_items", "process_file"], ["process_file", "completeness_and_sla"], ["completeness_and_sla", "dbt_build"]], run: { state: "failed", business_date: "2026-11-27" } };
+const aboutDag = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "about" }, dag: { swp_cash_processing: liveDag } }} />);
+ok(/data-live-dag="swp_cash_processing"/.test(aboutDag) && /The DAG as deployed/.test(aboutDag) && /serialised DAG/.test(aboutDag) && /schedule 0 4 \* \* 1-5/.test(aboutDag) && /1 failed/.test(aboutDag) && /1 did not run/.test(aboutDag),
+  "the About tab draws the deployed DAG with its source, schedule and the run's failures", aboutDag.slice(0, 300));
+ok(/data-task="process_file" data-state="failed"/.test(aboutDag) && /TRAILER_COUNT_MISMATCH/.test(aboutDag) && /tag:stg\+/.test(aboutDag) && /stg_cash_activity, int_cash_balance/.test(aboutDag) && /×3/.test(aboutDag) && !/data-dag=/.test(aboutDag),
+  "each task carries its state, error code, mapped count, selector and the models it builds; the designed strip is not drawn beside it", aboutDag.slice(0, 300));
+const aboutNoDag = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "about" }, dag: { swp_cash_processing: { available: false, reason: "the Airflow connectors are off" } } }} />);
+ok(!/data-live-dag/.test(aboutNoDag) && /Designed flow shown; the deployed DAG is not readable yet \(the Airflow connectors are off\)/.test(aboutNoDag) && /Integration 360 - Admin/.test(aboutNoDag), "without Airflow the About tab keeps the designed strip and says where to connect");
+const runDag = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", d: "2026-11-27" }, history: liveHist, dag: { swp_cash_processing: liveDag },
+  live: { dags: { swp_cash_processing: { status: "red", run: { run_key: "swp_cash_processing:r1", state: "failed", business_date: "2026-11-27" }, failed_tasks: [], failing: [], warnings: [] } } } }} />);
+ok(/data-run-dag/.test(runDag) && /What ran, task by task/.test(runDag) && /data-task="dbt_build" data-state="upstream_failed"/.test(runDag) && !/data-dag-tasks/.test(runDag), "a live run page draws the DAG compactly above the detail, states from that date's run");
 const linNone = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: { available: false } } }} />);
 ok(/No dbt manifest read by Integration 360 yet/.test(linNone) && /RAW_REC_CASH_ACTIVITIES/.test(linNone), "without a manifest the designed wiring stays, with a note");
 
