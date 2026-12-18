@@ -113,6 +113,23 @@ ok(!/data-live-dag/.test(aboutNoDag) && /Designed flow shown; the deployed DAG i
 const runDag = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", d: "2026-11-27" }, history: liveHist, dag: { swp_cash_processing: liveDag },
   live: { dags: { swp_cash_processing: { status: "red", run: { run_key: "swp_cash_processing:r1", state: "failed", business_date: "2026-11-27" }, failed_tasks: [], failing: [], warnings: [] } } } }} />);
 ok(/data-run-dag/.test(runDag) && /What ran, task by task/.test(runDag) && /data-task="dbt_build" data-state="upstream_failed"/.test(runDag) && !/data-dag-tasks/.test(runDag), "a live run page draws the DAG compactly above the detail, states from that date's run");
+// the collection ledger: a quiet line when the nightly collection succeeded; an amber banner and live reads when it failed or went stale
+const okCol = { live_fallback: false, reason: "", latest: { collection_id: "col_1", mode: "scheduled", requested_by: "airflow", status: "succeeded", ended_at: "2026-11-27T12:04:11", verdicts: 7, dates: ["2026-11-26", "2026-11-27"] }, collected_dates: ["2026-11-26", "2026-11-27"] };
+const dashCol = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: {}, collection: okCol }} />);
+ok(/data-collection-banner="ok"/.test(dashCol) && /COLLECTED/.test(dashCol) && /scheduled by airflow ended 2026-11-27 12:04 · 7 verdicts · 2 business dates/.test(dashCol), "a succeeded collection is one quiet line: who, when, how much");
+const badCol = { live_fallback: true, reason: "the last collection (scheduled, airflow) failed at pull: pull: RuntimeError: ORA-12541 on <host>", latest: { collection_id: "col_2", mode: "scheduled", requested_by: "airflow", status: "failed", failed_step: "pull" }, collected_dates: [] };
+const dashBad = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: {}, collection: badCol }} />);
+ok(/data-collection-banner="fallback"/.test(dashBad) && /Reading the connectors live/.test(dashBad) && /failed at pull/.test(dashBad) && /Clear the failed collect_date task in the integration360_collect DAG/.test(dashBad), "a failed collection: the amber banner says why and what to do");
+const liveRead = { mode: "live", dag_id: "swp_cash_processing", business_date: "2026-11-27", read_at: "2026-11-27T12:30:00", status: "red", reason: "run failed; 1 file(s) QUARANTINED", sources: { airflow: "read", control: "read" },
+  run: { run_id: "r9", state: "failed", start_date: "2026-11-27T04:30:00", end_date: "2026-11-27T04:31:40" }, tasks: [{ task_id: "process_file", map_index: 0, state: "failed", try_number: 2, error_code: "TRAILER_COUNT_MISMATCH" }],
+  registry: [{ FILE_NAME: "RECCASHACTIVITIES", STATUS: "QUARANTINED", FILE_ROW_COUNT: 15204, ERROR_CODE: "TRAILER_COUNT_MISMATCH" }], held: [], intermediate: [], marts: [], date_control: { status: "PENDING" } };
+const runLive = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", d: "2026-11-27" }, collection: badCol, liveRead: { "swp_cash_processing:2026-11-27": liveRead } }} />);
+ok(/not collected into the store/.test(runLive) && /data-live-read="red"/.test(runLive) && /Live from the connectors/.test(runLive) && /NOT COLLECTED/.test(runLive) && /run failed; 1 file\(s\) QUARANTINED/.test(runLive),
+  "a run page for a date the failed collection never stored reads the connectors directly and says so", runLive.slice(0, 300));
+ok(/data-live-tasks/.test(runLive) && /process_file\[0\]/.test(runLive) && /data-live-registry/.test(runLive) && /RECCASHACTIVITIES/.test(runLive) && /15,204/.test(runLive) && /date control: PENDING/.test(runLive) && /Nothing here is stored/.test(runLive),
+  "the live panel shows the Airflow tasks, the registry rows with counts and codes, the date control, and that nothing is stored");
+const runColOk = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", d: "2026-11-27" }, collection: okCol }} />);
+ok(!/data-live-read/.test(runColOk) && !/not collected into the store/.test(runColOk), "with the collection healthy the run page does not read live");
 const linNone = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: { available: false } } }} />);
 ok(/No dbt manifest read by Integration 360 yet/.test(linNone) && /RAW_REC_CASH_ACTIVITIES/.test(linNone), "without a manifest the designed wiring stays, with a note");
 

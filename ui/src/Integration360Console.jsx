@@ -42,11 +42,13 @@ export default function Integration360Console({ t, initial }) {
   const [liveHist, setLiveHist] = useState(initial?.history || null);
   const [findings, setFindings] = useState(initial?.findings || {});
   const [health, setHealth] = useState(initial?.health === undefined ? undefined : initial.health);   // undefined = not asked yet; null = the service did not answer
+  const [collection, setCollection] = useState(initial?.collection || null);   // the collection ledger: what the nightly DAG or the initial load filled, and whether to read live
   useEffect(() => {
     if (initial?.live || initial?.history || initial?.health !== undefined) return;
     integration360Api.pipelines().then(setLive).catch(() => setLive(null));
     integration360Api.history(44).then(setLiveHist).catch(() => setLiveHist(null));
     integration360Api.health().then(setHealth).catch(() => setHealth(null));
+    integration360Api.collection().then(setCollection).catch(() => setCollection(null));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const hist = useMemo(() => mergeHistory(allDates, liveHist), [allDates, liveHist]);
 
@@ -63,9 +65,9 @@ export default function Integration360Console({ t, initial }) {
       {p && q.d && <><span style={{ color: "#9aa7b2" }}>{"›"}</span><span style={{ fontWeight: 700, fontFamily: MONO }}>{q.d}</span></>}
     </div>);
 
-  if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} />;
+  if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} />;
   if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} />;
-  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} go={go} crumbs={crumbs} />;
+  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} />;
 }
 
 /** The warning above the dashboard while no pipeline reports: which sources the service has, which it lacks, and where to connect them. */
@@ -94,8 +96,28 @@ export function SourcesBanner({ th, health, reporting }) {
     </div>);
 }
 
+/** The collection ledger line: when the store was last filled (the nightly Airflow DAG, the initial load, or the in-process cycle) and, when it failed or went stale, that the pages read the connectors directly. */
+export function CollectionBanner({ th, collection }) {
+  if (!collection || !collection.latest && !collection.live_fallback) return null;
+  const L = collection.latest;
+  const when = (v) => (v ? String(v).replace("T", " ").slice(0, 16) : "");
+  const who = L ? `${L.mode}${L.requested_by ? ` by ${L.requested_by}` : ""}` : "";
+  if (!collection.live_fallback) {
+    return (
+      <div data-collection-banner="ok" style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 11.5, color: th.sub }}>
+        <Chip bg="#e6f4f2" fg={TEAL}>COLLECTED</Chip>
+        <span>last collection {who} ended {when(L.ended_at)}{L.verdicts != null ? ` · ${L.verdicts} verdicts` : ""}{L.dates && L.dates.length ? ` · ${L.dates.length} business date${L.dates.length > 1 ? "s" : ""}` : ""}</span>
+      </div>);
+  }
+  return (
+    <div data-collection-banner="fallback" style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${AMBER}`, borderRadius: 10, padding: "9px 14px", fontSize: 12.5 }}>
+      <b style={{ color: "#9a6a0e" }}>Reading the connectors live.</b>
+      <span style={{ color: th.sub }}> {collection.reason ? `${collection.reason.charAt(0).toUpperCase()}${collection.reason.slice(1)}. ` : ""}Run pages for dates the store does not have are read straight from Airflow and the Oracle schemas while the collection is behind.{L && L.status === "failed" && L.requested_by === "airflow" ? " Clear the failed collect_date task in the integration360_collect DAG to fill them in." : ""}</span>
+    </div>);
+}
+
 /* ------------------------------------------------------------------ level 1: dashboard */
-function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health, go, crumbs }) {
+function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health, collection, go, crumbs }) {
   const [text, setText] = useState(q.q || "");
   const k = kpis(hist, dates);
   const att = attention(hist, dates, 12);
@@ -139,6 +161,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
       </div>
 
       {health !== undefined && <SourcesBanner th={th} health={health} reporting={k.live} />}
+      <CollectionBanner th={th} collection={collection} />
 
       {results && (
         <div data-search-results style={{ marginTop: 12, border: `1px solid ${th.border}`, borderRadius: 10, background: th.panel, overflow: "hidden" }}>
@@ -338,14 +361,56 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
     </div>);
 }
 
+/** What the connectors say right now about a date the collection never stored: the Airflow run and tasks, the file registry rows, the held rows, the stage 2 and target counts. */
+function LiveReadPanel({ th, p, date, read }) {
+  const tone = read ? read.status : "none";
+  const col = tone === "red" ? RED : tone === "amber" ? "#b8800f" : tone === "green" ? TEAL : th.sub;
+  const n = (v) => (v == null || v === "" ? "" : Number(v).toLocaleString());
+  return (
+    <div data-live-read={read ? read.status : "loading"} style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${tone === "none" ? AMBER : col}`, borderRadius: 10, padding: "10px 14px 12px" }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", fontSize: 11.5, color: th.sub }}>
+        <b style={{ fontSize: 12.5, color: th.text }}>Live from the connectors</b>
+        <Chip bg="#fdf1d8" fg="#b8800f">NOT COLLECTED</Chip>
+        {!read ? <span>reading Airflow and the Oracle schemas…</span> : <>
+          <b style={{ color: col }}>{read.reason}</b>
+          <span>· read {String(read.read_at || "").replace("T", " ").slice(0, 16)}</span>
+          {read.sources && Object.keys(read.sources).length > 0 && <span>· {Object.entries(read.sources).map(([k, v]) => `${k} ${v}`).join(" · ")}</span>}
+        </>}
+      </div>
+      {read && (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginTop: 8, fontSize: 11.5 }}>
+          <div>
+            <div style={{ fontSize: 10.5, fontWeight: 800, color: th.sub, textTransform: "uppercase", letterSpacing: 0.4 }}>Airflow run</div>
+            {read.run ? <div style={{ fontFamily: MONO, color: th.text }}>{read.run.state}{read.run.start_date ? ` · started ${String(read.run.start_date).replace("T", " ").slice(11, 16)}` : ""}{read.run.end_date ? ` · ended ${String(read.run.end_date).replace("T", " ").slice(11, 16)}` : ""}</div> : <div style={{ color: th.sub }}>no run for this date in Airflow</div>}
+            {read.tasks && read.tasks.length > 0 && <table data-live-tasks style={{ width: "100%", borderCollapse: "collapse", marginTop: 4 }}><tbody>{read.tasks.map((x, i) => <tr key={i}><td style={{ padding: "2px 6px 2px 0", fontFamily: MONO, color: th.text }}>{x.task_id}{x.map_index != null && x.map_index >= 0 ? `[${x.map_index}]` : ""}</td><td style={{ padding: "2px 6px", color: x.state === "failed" ? RED : x.state === "success" ? TEAL : th.sub, fontWeight: 700 }}>{x.state}</td><td style={{ padding: "2px 6px", fontFamily: MONO, color: RED }}>{x.error_code || ""}</td></tr>)}</tbody></table>}
+          </div>
+          <div>
+            <div style={{ fontSize: 10.5, fontWeight: 800, color: th.sub, textTransform: "uppercase", letterSpacing: 0.4 }}>Files, held rows, counts</div>
+            {read.registry && read.registry.length > 0 ? <table data-live-registry style={{ width: "100%", borderCollapse: "collapse", marginTop: 4 }}><tbody>{read.registry.map((x, i) => <tr key={i}><td style={{ padding: "2px 6px 2px 0", fontFamily: MONO, color: th.text }}>{x.FILE_NAME}</td><td style={{ padding: "2px 6px", fontWeight: 700, color: /QUARANTINED|FAILED/.test(String(x.STATUS)) ? RED : TEAL }}>{x.STATUS}</td><td style={{ padding: "2px 6px", fontFamily: MONO }}>{n(x.RAW_ROW_COUNT || x.FILE_ROW_COUNT)}</td><td style={{ padding: "2px 6px", fontFamily: MONO, color: RED }}>{x.ERROR_CODE || ""}</td></tr>)}</tbody></table> : <div style={{ color: th.sub }}>no file registry rows for this date{read.sources && read.sources.control && read.sources.control !== "read" ? ` (${read.sources.control})` : ""}</div>}
+            {read.held && read.held.length > 0 && <div style={{ marginTop: 4, color: RED }}>{read.held.map((h) => `${h.model || h.table || ""}: ${n(h.held_rows)} held`).join(" · ")}</div>}
+            {((read.intermediate && read.intermediate.length) || (read.marts && read.marts.length)) ? <div style={{ marginTop: 4, fontFamily: MONO, color: th.text }}>{[...(read.intermediate || []), ...(read.marts || [])].map((c) => `${c.table || c.name}: ${n(c.rows != null ? c.rows : c.count)}`).join(" · ")}</div> : null}
+            {read.date_control && <div style={{ marginTop: 4, color: th.sub }}>date control: {read.date_control.status || "?"}</div>}
+          </div>
+        </div>)}
+      <div style={{ fontSize: 10.5, color: th.sub, marginTop: 8 }}>Nothing here is stored. Once the integration360_collect DAG collects this date (clear its failed task, or trigger it with this date), the page shows the stored verdict instead.</div>
+    </div>);
+}
+
 /* ------------------------------------------------------------------ level 3: run */
-function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings, go, crumbs, dagInit }) {
+function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings, go, crumbs, dagInit, collection, liveInit }) {
   const view = useMemo(() => pipelineView(p), [p]);
   const rows = hist[p.id] || [];
   const r = rows.find((x) => x.business_date === date) || null;
   const L = live && live.dags && p.dag_id ? live.dags[p.dag_id] : null;
   const liveForDate = L && L.run && L.run.business_date === date ? L : null;
   const dag = useLiveDag(p, date, dagInit, !!liveForDate);
+  // the store has nothing collected for this date and the ledger says the collection is behind: read the connectors directly
+  const notCollected = !liveForDate && (!r || r.illustrative || r.status === "none") && !!(collection && collection.live_fallback) && !!p.dag_id;
+  const [liveRead, setLiveRead] = useState(liveInit && p.dag_id ? liveInit[`${p.dag_id}:${date}`] || null : null);
+  useEffect(() => {
+    if (!notCollected || liveRead || liveInit) return;
+    integration360Api.live(p.dag_id, date).then(setLiveRead).catch(() => setLiveRead({ mode: "live", status: "none", reason: "the Integration 360 service did not answer", sources: {} }));
+  }, [notCollected, p.dag_id, date]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!liveForDate || !p.dag_id || findings[p.dag_id + ":" + date]) return;
     integration360Api.findings(p.dag_id, { business_date: date }).then((res) => setFindings((f) => ({ ...f, [p.dag_id + ":" + date]: res.findings || [] }))).catch(() => {});
@@ -376,10 +441,11 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
         <b style={{ color: th.text, fontFamily: MONO }}>{date}</b>
         {r && r.status !== "none" ? <>
           <Chip bg={r.status === "red" ? "#fae0e2" : r.status === "amber" ? "#fdf1d8" : "#e6f4f2"} fg={r.status === "red" ? RED : r.status === "amber" ? "#b8800f" : TEAL}>{(r.state || STATUS_WORD[r.status] || "").toUpperCase()}</Chip>
-          <span>{fmtDur(r.duration_s)}{r.failed_task ? ` · stopped at ${r.failed_task}` : ""}{r.closed ? ` · date ${r.closed === "open" ? "still open" : `closed ${r.closed}`}` : ""}{r.illustrative ? "" : " · live"}</span>
-        </> : <span>no run recorded for this business date</span>}
+          <span>{fmtDur(r.duration_s)}{r.failed_task ? ` · stopped at ${r.failed_task}` : ""}{r.closed ? ` · date ${r.closed === "open" ? "still open" : `closed ${r.closed}`}` : ""}{r.illustrative ? (notCollected ? " · illustrative; not collected into the store" : "") : " · live"}</span>
+        </> : <span>{notCollected ? "not collected into the store for this business date" : "no run recorded for this business date"}</span>}
         {S && !S.live && <span role="link" tabIndex={0} onClick={() => { try { window.location.hash = "hub"; } catch { /* no window */ } }} style={{ marginLeft: "auto", color: BLUE, cursor: "pointer" }}>Replay this scenario in the Business view</span>}
       </div>
+      {notCollected && <LiveReadPanel th={th} p={p} date={date} read={liveRead} />}
       {dag && dag.available && <div data-run-dag style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}><LiveDag t={th} dag={dag} title="What ran, task by task" compact /></div>}
       <RunDetail t={t} p={p} view={view} S={S} cases={cases} onPickCase={setScen} L={liveForDate} folded />
       <div data-notes style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden" }}>
