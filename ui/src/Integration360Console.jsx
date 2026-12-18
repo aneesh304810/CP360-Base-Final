@@ -40,10 +40,12 @@ export default function Integration360Console({ t, initial }) {
   const [live, setLive] = useState(initial?.live || null);
   const [liveHist, setLiveHist] = useState(initial?.history || null);
   const [findings, setFindings] = useState(initial?.findings || {});
+  const [health, setHealth] = useState(initial?.health === undefined ? undefined : initial.health);   // undefined = not asked yet; null = the service did not answer
   useEffect(() => {
-    if (initial?.live || initial?.history) return;
+    if (initial?.live || initial?.history || initial?.health !== undefined) return;
     integration360Api.pipelines().then(setLive).catch(() => setLive(null));
     integration360Api.history(44).then(setLiveHist).catch(() => setLiveHist(null));
+    integration360Api.health().then(setHealth).catch(() => setHealth(null));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const hist = useMemo(() => mergeHistory(allDates, liveHist), [allDates, liveHist]);
 
@@ -62,11 +64,37 @@ export default function Integration360Console({ t, initial }) {
 
   if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} />;
   if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} />;
-  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} go={go} crumbs={crumbs} />;
+  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} go={go} crumbs={crumbs} />;
+}
+
+/** The warning above the dashboard while no pipeline reports: which sources the service has, which it lacks, and where to connect them. */
+export function SourcesBanner({ th, health, reporting }) {
+  if (reporting > 0) return null;
+  const srcs = health && health.sources ? Object.entries(health.sources) : [];
+  const off = srcs.filter(([, v]) => !v.available);
+  const on = srcs.filter(([, v]) => v.available);
+  const toAdmin = () => { try { window.location.hash = "i360admin"; } catch { /* no window */ } };
+  const link = <span role="link" tabIndex={0} onClick={toAdmin} style={{ color: BLUE, cursor: "pointer", fontWeight: 700 }}>Integration 360 - Admin</span>;
+  return (
+    <div data-sources-banner style={{ marginTop: 12, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${health === null ? RED : AMBER}`, borderRadius: 10, padding: "10px 14px", fontSize: 12.5 }}>
+      {health === null ? (
+        <>
+          <b style={{ color: RED }}>The Integration 360 service is not reachable.</b>
+          <span style={{ color: th.sub }}> Everything below is the designed estate, not live data. Start the service (<code style={{ fontFamily: MONO }}>integration360 serve</code>, or the OpenShift deployment) and point this UI at it, then open {link} to connect the sources.</span>
+        </>
+      ) : (
+        <>
+          <b style={{ color: "#9a6a0e" }}>No pipeline has reported yet.</b>
+          <span style={{ color: th.sub }}> The runs, findings and dates below are the designed estate until a source delivers. </span>
+          {srcs.length > 0 && <span style={{ color: th.sub }}>Connected: {on.length ? on.map(([k]) => k).join(", ") : "none"}. Not connected: {off.length ? off.map(([k, v]) => `${k}${v.reason ? ` (${v.reason})` : ""}`).join("; ") : "none"}. </span>}
+          <span style={{ color: th.sub }}>Connect the Airflow database, the Oracle control schema, stage 2 and the target, or wire the log forwarder, in {link}. Each connector there says what it needs and where to find it.</span>
+        </>
+      )}
+    </div>);
 }
 
 /* ------------------------------------------------------------------ level 1: dashboard */
-function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, go, crumbs }) {
+function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health, go, crumbs }) {
   const [text, setText] = useState(q.q || "");
   const k = kpis(hist, dates);
   const att = attention(hist, dates, 12);
@@ -88,7 +116,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, go, cru
       <div style={{ fontSize: 22, fontWeight: 700, color: accent || th.text, marginTop: 2 }}>{value}</div>
       <div style={{ fontSize: 10.5, color: th.sub }}>{sub}</div>
     </div>);
-  const pill = (on, label2, onClick) => <button type="button" aria-pressed={on} onClick={onClick} style={{ font: "inherit", fontSize: 11.5, fontWeight: on ? 700 : 500, padding: "4px 11px", borderRadius: 999, border: `1px solid ${on ? NAVY : th.border}`, background: on ? NAVY : th.panel, color: on ? "#fff" : th.text, cursor: "pointer" }}>{label2}</button>;
+  const pill = (on, label2, onClick, key) => <button key={key} type="button" aria-pressed={on} onClick={onClick} style={{ font: "inherit", fontSize: 11.5, fontWeight: on ? 700 : 500, padding: "4px 11px", borderRadius: 999, border: `1px solid ${on ? NAVY : th.border}`, background: on ? NAVY : th.panel, color: on ? "#fff" : th.text, cursor: "pointer" }}>{label2}</button>;
   return (
     <div data-level="dash">
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -109,6 +137,8 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, go, cru
         </div>
       </div>
 
+      {health !== undefined && <SourcesBanner th={th} health={health} reporting={k.live} />}
+
       {results && (
         <div data-search-results style={{ marginTop: 12, border: `1px solid ${th.border}`, borderRadius: 10, background: th.panel, overflow: "hidden" }}>
           <div style={{ display: "flex", gap: 10, alignItems: "center", padding: "9px 14px", borderBottom: `1px solid ${th.border}` }}><b style={{ fontSize: 12.5, color: th.text }}>Results for "{q.q}"</b><span style={{ fontSize: 11, color: th.sub }}>{results.pipelines.length} pipelines · {results.runs.length} runs · {results.cases.length} findings and columns</span><span role="button" tabIndex={0} onClick={() => { setText(""); go({ q: null }); }} style={{ marginLeft: "auto", fontSize: 11, color: BLUE, cursor: "pointer" }}>clear</span></div>
@@ -121,7 +151,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, go, cru
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
         <span style={{ fontSize: 10.5, color: th.sub, fontWeight: 700 }}>Channel</span>
-        {pill(!q.ch, "All", () => go({ ch: null }))}{CHANNEL_ORDER.map((c) => pill(q.ch === c, CHANNELS[c].name, () => go({ ch: c })))}
+        {pill(!q.ch, "All", () => go({ ch: null }))}{CHANNEL_ORDER.map((c) => pill(q.ch === c, CHANNELS[c].name, () => go({ ch: c }), c))}
         <span style={{ width: 1, height: 18, background: th.border, margin: "0 4px" }} />
         <span style={{ fontSize: 10.5, color: th.sub, fontWeight: 700 }}>Domain</span>
         {pill(!q.dom, "All", () => go({ dom: null }))}{pill(q.dom === "Accounting", "Accounting", () => go({ dom: "Accounting" }))}{pill(q.dom === "Non-accounting", "Non-accounting", () => go({ dom: "Non-accounting" }))}

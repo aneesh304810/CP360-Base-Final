@@ -25,6 +25,7 @@ import Api360Console, { ApiCatalogAdmin } from "./Api360Console.jsx";
 import Environment360 from "./Environment360.jsx";
 import HubDesign from "./HubDesign.jsx";
 import Integration360Design from "./Integration360Design.jsx";
+import Integration360Admin from "./Integration360Admin.jsx";
 import SecurityAdmin from "./SecurityAdmin.jsx";
 import Compare from "./Compare.jsx";
 import DataAnalysis from "./DataAnalysis.jsx";
@@ -81,6 +82,7 @@ export default function App() {
  datapoint: <Datapoint360 t={t} selection={route === "datapoint" ? selection : null} onOpen={navTo} />,
  pii: <PiiExplorer t={t} selection={route === "pii" ? selection : null} />,
  guardrails: <Guardrails t={t} selection={route === "guardrails" ? selection : null} />,
+ i360admin: <Integration360Admin t={t} />,
  devops360: <DevOps360 t={t} />,
  odi360: <Odi360 t={t} />,
  pbnotify: <PbNotifications t={t} />,

@@ -23,7 +23,7 @@ const keys = GROUPS.flatMap((g) => g.items.map((i) => i[0]));
 console.log("-- the grouping");
 ok(GROUPS.filter((g) => g.group).map((g) => g.group).join("|") === "Catalog|Lineage & Analysis|Build|Operate|Govern|Admin", "six sections in order", GROUPS.map((g) => g.group).join("|"));
 ok(GROUPS[0].group === null && GROUPS[0].items[0][0] === "home", "Home stands alone on top");
-ok(keys.length === 29 && new Set(keys).size === 29, "29 pages, no duplicates", keys.length);
+ok(keys.length === 30 && new Set(keys).size === 30, "30 pages, no duplicates", keys.length);
 ok(!/group: '(Governance|Architecture|Utilities|Events|Lineage)'/.test(shell), "the old groups are gone");
 ok(GROUPS.filter((g) => g.group).every((g) => g.key && /^(catalog|lineage|build|operate|govern|admin)$/.test(g.key)), "every section names its icon");
 const routed = [...app.matchAll(/^\s*([a-z0-9]+): </gm)].map((m) => m[1]);
@@ -34,7 +34,7 @@ ok(labelOf(GROUPS, "dataanalysis") === "Historical Data Analysis" && labelOf(GRO
 
 console.log("-- expanded");
 const full = renderToStaticMarkup(<NavRail t={t} groups={GROUPS} route="guardrails" onNav={() => {}} collapsed={false} onToggle={() => {}} initial={{ open: {}, pins: ["lineage", "hub"] }} />);
-ok(/data-nav-mode="full"/.test(full) && keys.every((k) => new RegExp(`data-nav="${k}"`).test(full)), "all 29 pages render when every section is open");
+ok(/data-nav-mode="full"/.test(full) && keys.every((k) => new RegExp(`data-nav="${k}"`).test(full)), "all 30 pages render when every section is open");
 ok(/data-pinned/.test(full) && /PINNED/.test(full) && (full.match(/data-nav="lineage"/g) || []).length === 2, "pinned pages repeat on top");
 ok(/aria-current="page"[^>]*data-nav="guardrails"/.test(full) && /border-left:3px solid #2fc1a9/.test(full), "the current page is marked with the teal bar");
 ok((full.match(/aria-expanded="true"/g) || []).length === 6 && !/aria-expanded="false"/.test(full), "sections default open");

@@ -11,8 +11,17 @@ async function _call(path, opts = {}) {
   return r.json();
 }
 
+export const I360_API_BASE = API_BASE;
+
+const _auth = (token) => (token ? { Authorization: `Bearer ${token}` } : {});
+
 export const integration360Api = {
   health: () => _call("/integration360/health"),
+  // the connector admin: every connector's fields and masked values, the last check of each, test one, save and apply
+  adminConfig: () => _call("/integration360/admin/config"),
+  adminStatus: () => _call("/integration360/admin/status"),
+  adminTest: (key, token) => _call(`/integration360/admin/test/${encodeURIComponent(key)}`, { method: "POST", headers: _auth(token) }),
+  adminSave: (values, token) => _call("/integration360/admin/config", { method: "POST", headers: _auth(token), body: { values, persist: true } }),
   pipelines: (days = 14) => _call(`/integration360/pipelines?days=${days}`),
   runs: (dag) => _call(`/integration360/runs/${encodeURIComponent(dag)}`),
   history: (days = 31) => _call(`/integration360/history?days=${days}`),

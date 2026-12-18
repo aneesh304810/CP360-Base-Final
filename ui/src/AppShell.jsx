@@ -37,6 +37,7 @@ const NAV_GROUPS = [
  ] },
  { group: 'Operate', key: 'operate', items: [
  ['guardrails', 'Integration 360 - Run', '\u25C9'],
+ ['i360admin', 'Integration 360 - Admin', '\u2699'],
  ['recon', 'Recon 360', '⇄'],
  ['pbnotify', 'PB Notifications', '\u2709'],
  ['apiconsole', 'API Console', '\u2318'],
