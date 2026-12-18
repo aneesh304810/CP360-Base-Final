@@ -1,7 +1,9 @@
 // Integration 360: the live records Airflow, dbt and the checks post (api/app/
 // routers_integration360.py), and how they overlay the illustrative pipelines.
 // Self-contained: api.js is not edited.
-const API_BASE = import.meta.env.VITE_API_BASE || "/api";
+// VITE_I360_API_BASE points the console at the standalone Integration 360 service (the dev server proxies /i360 to it);
+// without it the console reads the CP 360 API's own /integration360 routes as before.
+const API_BASE = import.meta.env.VITE_I360_API_BASE || import.meta.env.VITE_API_BASE || "/api";
 
 async function _call(path, opts = {}) {
   const r = await fetch(`${API_BASE}${path}`, { headers: { "Content-Type": "application/json", ...(opts.headers || {}) }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });

@@ -70,6 +70,12 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ""),
       },
+      // the standalone Integration 360 service (integration360 serve --port 8080); used when VITE_I360_API_BASE=/i360
+      "/i360": {
+        target: process.env.I360_URL || "http://localhost:8080",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/i360/, ""),
+      },
     },
   },
   optimizeDeps: { exclude: hasMermaid ? [] : ["mermaid"] },
