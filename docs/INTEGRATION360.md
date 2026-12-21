@@ -38,6 +38,15 @@ The collection ledger (`GET /api/integration360/collection`) says what was last 
 or older than thirty hours, the Run page shows "Reading the connectors live" and a run page for an uncollected date reads Airflow
 and the Oracle schemas directly, marked NOT COLLECTED, until the date is collected.
 
+## File ingestion view
+
+On Integration 360 - Run, the switch beside the search box opens **File ingestion**: the file registry over a window (14 to 93
+days) read live from the control schema through `GET /api/integration360/files/summary`. It shows daily health with the success
+rate and received-to-archived latency, expected against received on business days only, the error codes by count, the files
+most often failing, recurring failures, retries at or above the threshold, files received days after their business date,
+archived files whose counts disagree, the empty files rejected although FILE_SCHEMA_CONFIG now allows zero rows, and the
+coverage both ways. The thresholds are the `files:` block of the vendored `rules.yml`.
+
 ## Dependencies
 
 `api/requirements.txt` carries what the package needs beside FastAPI: sqlalchemy, httpx, PyYAML, sqlglot (column lineage) and

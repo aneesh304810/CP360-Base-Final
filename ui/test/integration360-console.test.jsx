@@ -145,6 +145,28 @@ const pipeFiles = renderToStaticMarkup(<Integration360Console t={t} initial={{ t
 ok(/data-files-panel/.test(pipeFiles) && /the files on the latest business date/.test(pipeFiles) && /data-recon="FEECOMPUTATION"/.test(pipeFiles), "the pipeline page has a Files tab for the latest date");
 const evFiles = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-30T12:00:00Z", query: { p: "evt-txn", tab: "history" } }} />);
 ok(!/>Files</.test(evFiles), "an event pipeline has no Files tab");
+// the File ingestion view on the dashboard: the registry over a window
+const filesSummary = { window: { from: "2026-11-17", to: "2026-12-18", business_days: 24, dates_seen: 22 },
+  totals: { records: 806, archived: 651, failed: 155, in_progress: 0, success_pct: 80.8, configured: 44, observed: 42, with_retries: 58, max_retry: 43 },
+  by_date: [{ business_date: "2026-12-10", total: 40, archived: 26, failed: 14, in_progress: 0, zero_rows: 6, success_pct: 65.0, latency_median_min: 3.2, latency_max_min: 41.0, expected: 44 }, { business_date: "2026-12-11", total: 40, archived: 39, failed: 1, in_progress: 0, zero_rows: 5, success_pct: 97.5, latency_median_min: 2.9, latency_max_min: 12.0, expected: 44 }],
+  by_error: [{ code: "ZERO_ROWS_NOT_ALLOWED", count: 126, pct: 81.3, files: 9 }, { code: "HEADER_COUNT_MISMATCH", count: 22, pct: 14.2, files: 2 }, { code: "HEADER_COLUMN_MISMATCH", count: 7, pct: 4.5, files: 1 }],
+  by_file: [{ file_name: "ACCOUNTS", configured: true, allow_zero_rows: false, target_raw_table: "RAW_ACCOUNTS", total: 22, archived: 8, failed: 14, in_progress: 0, zero_rows: 0, rows_loaded: 2325392, top_error: "HEADER_COLUMN_MISMATCH", top_error_count: 7, last_seen: "2026-12-18" }],
+  recurring: [{ file_name: "TRANSACTIONDETAILUPD", code: "HEADER_COUNT_MISMATCH", count: 12 }],
+  inconsistencies: [{ kind: "zero_rows_rejected_but_allowed", business_date: "2026-12-10", file_name: "FEECOMPUTATION", code: "ZERO_ROWS_NOT_ALLOWED", detail: "the registry rejected an empty file, but FILE_SCHEMA_CONFIG now allows zero rows for it" }],
+  retries: [{ business_date: "2026-12-16", file_name: "CLIENTS", retry_count: 43, status: "ARCHIVED", error_code: null }],
+  lagged: [{ business_date: "2026-12-08", file_name: "PAIDTO", received: "2026-12-11", days_late: 3, status: "ARCHIVED" }],
+  recon_mismatch: [], missing: [{ business_date: "2026-12-10", missing: 4, of: 44, files: ["FEEGROUP", "FEEPACKAGERULE", "FEEPACKAGEUSAGE", "TAXLOTS"] }],
+  coverage: { configured_not_seen: ["EODCHANGEDPOSITIONS", "FXFORWARD"], seen_not_configured: [] }, rules: { retry_threshold: 3, lag_days: 2, recurring_min: 3 } };
+const filesView = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-12-18T12:00:00Z", query: { view: "files" }, filesSummary }} />);
+ok(/data-view-switch/.test(filesView) && /data-files-summary="ok"/.test(filesView) && /806/.test(filesView) && /success rate 80.8%/.test(filesView) && /42 of 44 configured types seen/.test(filesView) && !/data-grid/.test(filesView),
+  "the File ingestion view replaces the pipeline grid with the registry's totals", filesView.slice(0, 300));
+ok(/data-files-date="2026-12-10"/.test(filesView) && /65%/.test(filesView) && /3.2 \/ 41 min/.test(filesView) && /ZERO_ROWS_NOT_ALLOWED/.test(filesView) && /81.3%/.test(filesView) && /TRANSACTIONDETAILUPD/.test(filesView) && /×7/.test(filesView),
+  "daily health with latency, the error codes with their share, recurring failures and each file's most common error");
+ok(/data-files-inconsistencies/.test(filesView) && /now allows zero rows/.test(filesView) && /data-files-retries/.test(filesView) && /43/.test(filesView) && /data-files-lagged/.test(filesView) && /PAIDTO/.test(filesView) && /FEEGROUP, FEEPACKAGERULE/.test(filesView) && /Configured but never seen in the window/.test(filesView) && /EODCHANGEDPOSITIONS/.test(filesView),
+  "the configuration inconsistencies, the retries, the late files, the missing files per business day and the coverage");
+const filesErr = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-12-18T12:00:00Z", query: { view: "files" }, filesSummary: { error: "the control connection is not available: not configured" } }} />);
+ok(/data-files-summary="error"/.test(filesErr) && /control connection is not available/.test(filesErr), "without the control schema the view says so");
+ok(!/data-files-summary/.test(dash) && /data-view-switch/.test(dash), "the pipelines view is the default and carries the switch");
 const linNone = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: { available: false } } }} />);
 ok(/No dbt manifest read by Integration 360 yet/.test(linNone) && /RAW_REC_CASH_ACTIVITIES/.test(linNone), "without a manifest the designed wiring stays, with a note");
 

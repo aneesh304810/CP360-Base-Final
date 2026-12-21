@@ -5,6 +5,7 @@ import { PipelineHeader, RunDetail, useLiveCases, Chip, Dot, H } from "./HubBusi
 import HubWires from "./HubWires.jsx";
 import { FlowStrip, DagStrip } from "./HubBusiness.jsx";
 import LiveDag, { derivationOf } from "./LiveDag.jsx";
+import Integration360Files from "./Integration360Files.jsx";
 import { businessDates, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur, fmtDay, fmtMonth } from "./integration360History.js";
 
 // Integration 360 console: three levels with an address each.
@@ -67,7 +68,7 @@ export default function Integration360Console({ t, initial }) {
 
   if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} filesInit={initial?.files || null} />;
   if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} />;
-  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} />;
+  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} />;
 }
 
 /** The warning above the dashboard while no pipeline reports: which sources the service has, which it lacks, and where to connect them. */
@@ -117,8 +118,17 @@ export function CollectionBanner({ th, collection }) {
 }
 
 /* ------------------------------------------------------------------ level 1: dashboard */
-function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health, collection, go, crumbs }) {
+function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health, collection, go, crumbs, filesInit }) {
   const [text, setText] = useState(q.q || "");
+  // the File ingestion view: the registry over a window, read live through the service
+  const view = q.view === "files" ? "files" : "pipelines";
+  const fdays = Number(q.fdays) || 31;
+  const [filesSummary, setFilesSummary] = useState(filesInit === undefined ? null : filesInit);
+  useEffect(() => {
+    if (view !== "files" || filesInit !== undefined) return;
+    setFilesSummary(null);
+    integration360Api.filesSummary(fdays, end).then(setFilesSummary).catch((e) => setFilesSummary({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+  }, [view, fdays, end]); // eslint-disable-line react-hooks/exhaustive-deps
   const k = kpis(hist, dates);
   const att = attention(hist, dates, 12);
   const board = dayBoard(hist, end);
@@ -150,6 +160,9 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
           <input id="i360q" type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search a pipeline, DAG, rule, error code, column, file, business date" style={{ flex: 1, font: "inherit", fontSize: 12.5, padding: "8px 12px", border: `1px solid ${th.border}`, borderRadius: "8px 0 0 8px", background: th.panel, color: th.text }} />
           <button type="submit" style={{ font: "inherit", fontSize: 12.5, fontWeight: 600, padding: "8px 14px", border: `1px solid ${NAVY}`, background: NAVY, color: "#fff", borderRadius: "0 8px 8px 0", cursor: "pointer" }}>Search</button>
         </form>
+        <div data-view-switch style={{ display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
+          {[["pipelines", "Pipelines"], ["files", "File ingestion"]].map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => go({ view: v === "pipelines" ? null : v })} style={{ font: "inherit", fontSize: 12, fontWeight: view === v ? 700 : 500, padding: "6px 12px", border: 0, background: view === v ? NAVY : th.panel, color: view === v ? "#fff" : th.text, cursor: "pointer" }}>{l}</button>)}
+        </div>
         <div style={{ display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
           {["day", "week", "month"].map((pp) => <button key={pp} type="button" aria-pressed={period === pp} onClick={() => go({ period: pp })} style={{ font: "inherit", fontSize: 12, fontWeight: period === pp ? 700 : 600, padding: "7px 13px", border: 0, background: period === pp ? NAVY : th.panel, color: period === pp ? "#fff" : th.sub, cursor: "pointer", textTransform: "capitalize" }}>{pp}</button>)}
         </div>
@@ -162,6 +175,8 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
 
       {health !== undefined && <SourcesBanner th={th} health={health} reporting={k.live} />}
       <CollectionBanner th={th} collection={collection} />
+      {view === "files" && <Integration360Files t={th} summary={filesSummary} days={fdays} onDays={(d) => go({ fdays: d === 31 ? null : d })} />}
+      {view === "pipelines" && <>
 
       {results && (
         <div data-search-results style={{ marginTop: 12, border: `1px solid ${th.border}`, borderRadius: 10, background: th.panel, overflow: "hidden" }}>
@@ -231,6 +246,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
           </div>
         </div>
       </div>
+      </>}
     </div>);
 }
 
