@@ -94,8 +94,8 @@ export default function Integration360Admin({ t, initial }) {
           <b style={{ color: RED }}>The Integration 360 service is not reachable</b>
           <div style={{ marginTop: 6, color: th.sub }}>This page and the Run console read the service at <code style={{ fontFamily: MONO }}>{I360_API_BASE}/integration360</code>. Nothing answered there.</div>
           <ol style={{ margin: "8px 0 0 18px", color: th.sub, lineHeight: 1.6 }}>
-            <li>On a laptop: in the Integration360 checkout run <code style={{ fontFamily: MONO }}>integration360 serve --port 8080</code>, then start this UI with <code style={{ fontFamily: MONO }}>VITE_I360_API_BASE=/i360</code> so the dev server proxies to it.</li>
-            <li>In OpenShift: deploy <code style={{ fontFamily: MONO }}>deploy/openshift/integration360.yaml</code> and point this UI's Integration 360 base at its route (docs/RUNBOOK.md, Part 2).</li>
+            <li>Integration 360 runs inside the CP 360 API (api/integration360, mounted by app/routers_integration360.py). On a laptop start the API, <code style={{ fontFamily: MONO }}>uvicorn app.main:app --port 8000</code> from the api folder, and this UI's dev server proxies <code style={{ fontFamily: MONO }}>/api</code> to it.</li>
+            <li>In OpenShift it is the cp-catalog-api deployment: check its log for "Integration 360 attached" and that the route serves <code style={{ fontFamily: MONO }}>/api/integration360/health</code> (docs/INTEGRATION360.md).</li>
             <li>Then reload this page: the connectors appear and each says how to connect it.</li>
           </ol>
         </div>)}

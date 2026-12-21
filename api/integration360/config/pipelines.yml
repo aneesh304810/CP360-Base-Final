@@ -1,0 +1,149 @@
+# What Integration 360 expects of each business date. One entry per pipeline
+# (an Airflow DAG, or a dbt project run as one), grouped by channel. The
+# interfaces are the logical file names in FILE_SCHEMA_CONFIG; the sla is the
+# local time by which the pipeline should have closed. Names here are the hub's
+# own identifiers: no host, schema owner or credential ever belongs in this file.
+# dag_id must be the DAG id as deployed from swp_dags; several pipelines may share one DAG
+# (one ingestion DAG with mapped tasks per file), and each is judged on its own interfaces.
+# intermediate: stage 2's INT_* tables (incremental merge, one BUSINESS_DATE per row, no DQ columns) counted
+# per business date over the staging connection as `merged`; prefixed with I360_STAGING_SCHEMA, or OWNER.TABLE.
+# A table whose date column is not BUSINESS_DATE names it after @ (int_bbh_entity_star@UPD_DATE).
+# marts: the target tables (stage 3) counted per business date over the target connection, written
+# TABLE (prefixed with I360_TARGET_SCHEMA) or OWNER.TABLE; empty = no mart count for that pipeline.
+timezone: America/New_York
+pipelines:
+  - id: file-pos
+    dag_id: swp_positions_processing
+    name: End-of-day positions
+    channel: file
+    domain: Accounting
+    interfaces: [EOD_POSITIONS, EODPOSVALAGGR, EODCHANGEDPOSITIONS, EODPOSITIONSSUPPLEMENTAL, FXFORWARD]
+    staging: [stg_eod_positions]
+    intermediate: [int_position]
+    marts: [POSITION]      # the holding mart the positions land in; prefixed with I360_TARGET_SCHEMA, or write OWNER.TABLE
+    sla: "06:30"
+  - id: file-cash
+    dag_id: swp_cash_processing
+    name: Cash balances
+    channel: file
+    domain: Accounting
+    interfaces: [RECCASHACTIVITIES, CUSTODYNOSTROPOSITIONS]
+    staging: []            # no staging model for cash in the dbt project yet
+    sla: "06:30"
+  - id: file-fee
+    dag_id: swp_fee_accrual
+    name: Fee accrual
+    channel: file
+    domain: Accounting
+    interfaces: [FEECOMPUTATION, FEEGROUP, FEEPACKAGERULE, FEEPACKAGEUSAGE]
+    staging: []            # no staging model for fees in the dbt project yet
+    sla: "07:00"
+  - id: file-acct
+    dag_id: swp_account_processing
+    name: Accounts and clients
+    channel: file
+    domain: Non-accounting
+    interfaces: [ACCOUNTS, ACCOUNTOPTIONALFIELDS, ACCOUNTSUPPLEMENTAL, PORTFOLIO, CLIENTS, CLIENTACCOUNTLINK, CONTACTDETAILS, RELATIONSHIPS]
+    staging: [stg_account, stg_account_optional_field, stg_portfolio, stg_client, stg_client_account_linkage, stg_client_tax_type_identification,
+              stg_address_contact_details, stg_email_contact_details, stg_phone_contact_details, stg_party_relationship]
+    intermediate: [int_account, int_account_optional_field, int_account_ud, int_client, int_client_account_linkage, int_client_tax_type_identification,
+                   int_address_contact_details, int_email_contact_details,
+                   int_bbh_entity_star@UPD_DATE, int_bbh_entity_hist_star@EFFECTIVE_DATE]   # the entity stars carry no BUSINESS_DATE: their own date column
+    sla: "06:00"
+  - id: file-ca
+    dag_id: swp_corporate_actions
+    name: Corporate actions
+    channel: file
+    domain: Non-accounting
+    interfaces: [UPCOMING_ACTIVITIES, ACTIVEBLOCKS]
+    staging: []            # no staging model for activities in the dbt project yet
+    sla: "06:00"
+  - id: file-taxlot
+    dag_id: swp_taxlots_processing
+    name: Tax lots
+    channel: file
+    domain: Accounting
+    interfaces: [TAXLOTS]
+    staging: [stg_taxlot]
+    intermediate: [int_taxlot]
+    marts: [TAXLOT]        # the lot-level holding mart; rename to the dbt relation name if it differs
+    sla: "06:45"
+  - id: file-txn
+    dag_id: swp_transactions_processing
+    name: Transactions
+    channel: file
+    domain: Accounting
+    interfaces: [TRANSACTIONHEADER, TRANSACTIONDETAIL, TRANSACTIONHEADERUPD, TRANSACTIONDETAILUPD]
+    staging: [stg_transaction_header, stg_transaction_detail]
+    intermediate: [int_bbh_open_trade_star@EFFECTIVE_DATE, int_accrued_interest@EFFECTIVE_DATE]
+    sla: "06:45"
+  - id: file-ref
+    dag_id: swp_reference_processing
+    name: Instruments and reference data
+    channel: file
+    domain: Non-accounting
+    interfaces: [REFERENCE, ASSETS, ASSETINVCLAS, ASSETOPTFIELDS, INTERESTRATETYPES, FUNDCUTOFF]
+    staging: [stg_reference, stg_asset, stg_asset_investment_class, stg_interest_rate]
+    intermediate: [int_asset, int_asset_investment_class]
+    sla: "06:00"
+  - id: file-model
+    dag_id: swp_models_processing
+    name: Models, groups and performance
+    channel: file
+    domain: Non-accounting
+    interfaces: [MODELALLOC, MODELSINTEXT, PORTFOLIOGROUPS, PORTFOLIOPERFORMANCE]
+    staging: [stg_portfolio_group, stg_portfolio_group_members]
+    sla: "06:30"
+  - id: file-stmt
+    dag_id: swp_statements_processing
+    name: Statement packages and events
+    channel: file
+    domain: Non-accounting
+    interfaces: [STATEMENT_PACKAGE, STATEMENTEVENTS, STATEMENT_INSTANCE]
+    staging: []
+    sla: "06:30"
+  - id: file-party
+    dag_id: swp_parties_processing
+    name: Parties, payees and users
+    channel: file
+    domain: Non-accounting
+    interfaces: [PAIDTO, PARTYOPTIONALFIELDS, ROLEDETAIL, USER_DETAIL, USER_TEAM_ROLE_DETAIL]
+    staging: []
+    sla: "06:00"
+  - id: evt-txn
+    dag_id: swp_transactions_events
+    name: Intraday transactions
+    channel: event
+    domain: Accounting
+    topic: sdc.transactions
+    staging: [stg_transaction_header, stg_transaction_detail]
+    sla: "18:30"
+  - id: evt-acct
+    dag_id: swp_account_events
+    name: Account changes
+    channel: event
+    domain: Non-accounting
+    topic: sdc.accounts
+    staging: [stg_account]
+    sla: "18:30"
+  - id: api-status
+    dag_id: loader_status_callback
+    name: Loader status callback
+    channel: api
+    domain: Non-accounting
+    route: /integration/v1/submissions/{id}/status
+    sla: "23:00"
+  - id: out-fee
+    dag_id: swp_fee_loader_outbound
+    name: Fee file to billing
+    channel: outbound
+    domain: Accounting
+    loader: FEE_LOADER
+    sla: "09:00"
+  - id: out-model
+    dag_id: swp_modelalloc_loader_outbound
+    name: Model allocation instructions
+    channel: outbound
+    domain: Non-accounting
+    loader: MODELALLOC_LOADER
+    sla: "10:00"

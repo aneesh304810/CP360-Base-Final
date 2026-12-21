@@ -98,6 +98,15 @@ for _mod in (
         log.warning("could not mount %s: %s", _mod, e)
 
 
+# Integration 360 runs inside this API: its routers were mounted in the loop above, and here they
+# get their sources, settings and store on app.state (see routers_integration360.attach).
+try:
+    from .routers_integration360 import attach as _i360_attach
+    _i360_attach(app)
+except Exception as e:  # noqa: BLE001
+    log.warning("Integration 360 not attached: %s", e)
+
+
 # Posture on the startup banner. The per-request warning only appears once
 # somebody loads a page; an operator starting the API deserves to read what
 # it is doing before that.

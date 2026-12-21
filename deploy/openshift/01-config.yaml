@@ -20,3 +20,9 @@ data:
   DBT_MANIFEST_PATH: "/opt/approot/dbt-artifacts/manifest.json"
   DBT_CATALOG_PATH: "/opt/approot/dbt-artifacts/catalog.json"
   DBT_RUN_RESULTS_PATH: "/opt/approot/dbt-artifacts/run_results.json"
+  # Integration 360 (runs inside cp-catalog-api; its store is the CP 360 database above unless I360_STORE_URL is set).
+  # Connector addresses and credentials are entered on the UI's "Integration 360 - Admin" page and kept in I360_SECRETS_FILE,
+  # or set here / in the Secret: I360_ORACLE_DSN, I360_STAGING_DSN, I360_TARGET_DSN, AIRFLOW_DB_URL, I360_DBT_ARTIFACTS.
+  I360_OBSERVE_EVERY_S: "0"                 # 0: the integration360_collect Airflow DAG is the collector; >0: also collect in-process every N seconds
+  I360_SECRETS_FILE: "/tmp/i360.env"        # what the Admin page saves; a mounted PVC path keeps it across restarts
+  I360_TIMEZONE: "America/New_York"

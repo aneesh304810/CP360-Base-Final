@@ -70,7 +70,8 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ""),
       },
-      // the standalone Integration 360 service (integration360 serve --port 8080); used when VITE_I360_API_BASE=/i360
+      // Integration 360 runs inside the CP 360 API (reached through /api above). This proxy is only for running the
+      // standalone Integration360 checkout beside it (integration360 serve --port 8080) with VITE_I360_API_BASE=/i360
       "/i360": {
         target: process.env.I360_URL || "http://localhost:8080",
         changeOrigin: true,

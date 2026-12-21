@@ -130,7 +130,7 @@ POLL.post("http://api", "/integration360/ingest/dbt", {"a": 1}, secret="s3", sen
 ok(sent and sent[0][1]["X-I360-Signature"].startswith("sha256=") and sent[0][0] == "/integration360/ingest/dbt", "the poller signs what it posts like the callbacks do")
 
 print("-- the router on a fake db")
-import app.routers_integration360 as R  # noqa: E402
+import app._legacy_integration360_router as R  # noqa: E402   # the CP 360-only routes, kept for reference; the mounted ones are the vendored service's
 writes, reads = [], []
 R.execute = lambda stmts: writes.append(stmts)
 R.query = lambda sql, params=None: reads.append((sql, params)) or []

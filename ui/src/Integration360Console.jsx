@@ -83,7 +83,7 @@ export function SourcesBanner({ th, health, reporting }) {
       {health === null ? (
         <>
           <b style={{ color: RED }}>The Integration 360 service is not reachable.</b>
-          <span style={{ color: th.sub }}> Everything below is the designed estate, not live data. Start the service (<code style={{ fontFamily: MONO }}>integration360 serve</code>, or the OpenShift deployment) and point this UI at it, then open {link} to connect the sources.</span>
+          <span style={{ color: th.sub }}> Everything below is the designed estate, not live data. Integration 360 runs inside the CP 360 API: check the API is up and reachable at <code style={{ fontFamily: MONO }}>/api/integration360/health</code>, then open {link} to connect the sources.</span>
         </>
       ) : (
         <>

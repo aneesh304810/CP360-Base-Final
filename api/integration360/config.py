@@ -1,0 +1,277 @@
+"""Settings from the environment and the pipelines file. Nothing here holds a value
+that should not be in a log: credentials are read where they are used and never
+repeated back by the API."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def oracle_connection(dsn: str, user: str = "", password: str = "") -> tuple[str, str, str]:
+    """Accept the DSN either as easy-connect `host:port/service` or as a URL `oracle+oracledb://user:password@host:port/service`
+    (or `/?service_name=service`). Returns (easy-connect dsn, user, password); a user or password given separately wins."""
+    d = (dsn or "").strip()
+    if "://" not in d:
+        return d, user, password
+    from urllib.parse import unquote, urlsplit
+    u = urlsplit(d)
+    svc = ""
+    for part in (u.query or "").split("&"):
+        k, _, v = part.partition("=")
+        if k.lower() in ("service_name", "sid") and v:
+            svc = v
+    if not svc:
+        svc = (u.path or "").strip("/")
+    host = u.hostname or ""
+    port = f":{u.port}" if u.port else ""
+    easy = f"{host}{port}/{svc}" if svc else f"{host}{port}"
+    return easy, user or unquote(u.username or ""), password or unquote(u.password or "")
+
+
+def cp360_store_url() -> str:
+    """CP 360's own database setting, CP_CATALOG_DB_DSN as user/password@host:port/service, as the store URL. Integration 360
+    is part of CP 360, so with no I360_STORE_URL of its own the service keeps its tables in CP 360's database."""
+    dsn = (os.environ.get("CP_CATALOG_DB_DSN") or "").strip()
+    if not dsn:
+        return ""
+    if "://" in dsn:
+        return dsn
+    from urllib.parse import quote
+    cred, _, host = dsn.rpartition("@")
+    user, _, pw = cred.partition("/")
+    hostport, _, service = host.partition("/")
+    url = f"oracle+oracledb://{quote(user, safe='')}:{quote(pw, safe='')}@{hostport}/"
+    return url + (f"?service_name={service}" if service else "")
+
+
+def env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+@dataclass(frozen=True)
+class Pipeline:
+    id: str
+    dag_id: str
+    name: str
+    channel: str                      # file | event | api | outbound
+    domain: str = "Non-accounting"
+    interfaces: tuple[str, ...] = ()  # FILE_SCHEMA_CONFIG.FILE_NAME values expected (file channel)
+    staging: tuple[str, ...] = ()     # dbt staging models carrying DQ_STATUS_CD (the staging connection)
+    intermediate: tuple[str, ...] = ()  # stage 2 INT_* tables (incremental merge, BUSINESS_DATE, no DQ columns) counted per date over the staging connection
+    marts: tuple[str, ...] = ()       # target tables counted per business date (the target connection), e.g. OWNER.TABLE
+    topic: str = ""                   # event channel
+    route: str = ""                   # api channel
+    loader: str = ""                  # outbound channel: the loader type in the submission registry
+    sla: str = ""                     # "HH:MM" local time the pipeline should have closed by
+
+    accounting: bool = False          # set from rules.accounting_domains when the pipelines are loaded
+
+
+@dataclass
+class Settings:
+    store_url: str = "sqlite:///./integration360.db"
+    oracle_dsn: str = ""
+    oracle_user: str = ""
+    oracle_password: str = ""
+    oracle_schema: str = ""
+    staging_schema: str = ""   # the dbt target owner of the STG_* models; defaults to oracle_schema
+    raw_schema: str = ""       # the owner of the RAW_* tables; defaults to oracle_schema
+    # the staging layer (STG_* models) may live on another database: its own connection, defaulting to the control one
+    staging_dsn: str = ""
+    staging_user: str = ""
+    staging_password: str = ""
+    # the target layer (the marts) is a third connection; empty = mart counts off
+    target_dsn: str = ""
+    target_user: str = ""
+    target_password: str = ""
+    target_schema: str = ""
+    target_writer: str = ""    # the user id the loads run as in the target (UPD_USER); counts only its rows when set
+    tables: dict = field(default_factory=dict)
+    airflow_url: str = ""
+    airflow_user: str = ""
+    airflow_password: str = ""
+    airflow_token: str = ""
+    event_archive: str = ""             # a folder the collector's file sink writes to: the independent event archive
+    splunk_url: str = ""
+    splunk_token: str = ""
+    splunk_index: str = ""
+    splunk_sourcetypes: str = ""
+    splunk_search: str = ""
+    airflow_db_url: str = ""            # the metadata database (a read replica), read-only; cheaper than the API
+    dbt_artifacts: str = ""
+    gateway_url: str = ""
+    gateway_token: str = ""
+    schema_registry_file: str = ""
+    pipelines_file: str = "config/pipelines.yml"
+    webhook_secret: str = ""
+    ingest_token: str = ""
+    observe_every_s: int = 300
+    stale_minutes: int = 90
+    timezone: str = "America/New_York"
+    alert_webhook: str = ""
+    gate_system_event: str = "EDB"      # the system event that says the provider finished producing the day (event 2, batch-date flip)
+    listener_stall_minutes: int = 20    # a partition with lag and no envelope for this long is stalled
+    rules_file: str = "config/rules.yml"
+    taxonomy_file: str = "config/taxonomy.yml"
+    rules: dict = field(default_factory=dict)   # the parsed rules file; see config/rules.yml
+    pipelines: list[Pipeline] = field(default_factory=list)
+
+    # ---- what the rules file decides, with the environment allowed to override the numbers
+    @property
+    def thresholds(self) -> dict:
+        t = dict(_DEFAULT_THRESHOLDS)
+        t.update({k: v for k, v in (self.rules.get("thresholds") or {}).items() if k in t})
+        t["stale_registry_minutes"] = self.stale_minutes
+        t["listener_stall_minutes"] = self.listener_stall_minutes
+        return t
+
+    @property
+    def accounting_domains(self) -> set:
+        return {str(d).lower() for d in (self.rules.get("accounting_domains") or ["Accounting"])}
+
+    @property
+    def holidays(self) -> set:
+        return {str(d)[:10] for d in ((self.rules.get("calendar") or {}).get("holidays") or [])}
+
+    @property
+    def weekend(self) -> set:
+        names = (self.rules.get("calendar") or {}).get("weekend") or ["SAT", "SUN"]
+        idx = {"MON": 0, "TUE": 1, "WED": 2, "THU": 3, "FRI": 4, "SAT": 5, "SUN": 6}
+        return {idx[str(n)[:3].upper()] for n in names if str(n)[:3].upper() in idx}
+
+    @property
+    def sensitive_columns(self) -> list:
+        return [str(x) for x in (self.rules.get("sensitive_columns") or [])]
+
+    @property
+    def event_rules(self) -> dict:
+        return self.rules.get("events") or {}
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        c_dsn, c_user, c_pw = oracle_connection(env("I360_ORACLE_DSN"), env("I360_ORACLE_USER"), env("I360_ORACLE_PASSWORD"))
+        s_dsn, s_user, s_pw = oracle_connection(env("I360_STAGING_DSN"), env("I360_STAGING_USER"), env("I360_STAGING_PASSWORD"))
+        t_dsn, t_user, t_pw = oracle_connection(env("I360_TARGET_DSN"), env("I360_TARGET_USER"), env("I360_TARGET_PASSWORD"))
+        s = cls(
+            store_url=env("I360_STORE_URL") or cp360_store_url() or "sqlite:///./integration360.db",
+            oracle_dsn=c_dsn, oracle_user=c_user, oracle_password=c_pw,
+            oracle_schema=env("I360_ORACLE_SCHEMA"),
+            staging_schema=env("I360_STAGING_SCHEMA") or env("I360_ORACLE_SCHEMA"),
+            raw_schema=env("I360_RAW_SCHEMA") or env("I360_ORACLE_SCHEMA"),
+            staging_dsn=s_dsn or c_dsn, staging_user=s_user or c_user, staging_password=s_pw or c_pw,
+            target_dsn=t_dsn, target_user=t_user, target_password=t_pw, target_schema=env("I360_TARGET_SCHEMA"),
+            target_writer=env("I360_TARGET_WRITER"),
+            tables={
+                "file_schema_config": env("I360_T_FILE_SCHEMA_CONFIG", "FILE_SCHEMA_CONFIG"),
+                "file_registry": env("I360_T_FILE_REGISTRY", "FILE_REGISTRY"),
+                "submission": env("I360_T_SUBMISSION", "SUBMISSION"),
+                "submission_status": env("I360_T_SUBMISSION_STATUS", "SUBMISSION_STATUS"),
+                "micro_batch": env("I360_T_MICRO_BATCH", "MICRO_BATCH"),
+                "gateway_log": env("I360_T_GATEWAY_LOG", "GATEWAY_LOG"),
+                "schema_registry": env("I360_T_SCHEMA_REGISTRY", "SCHEMA_REGISTRY"),
+                "date_control": env("I360_T_DATE_CONTROL", "DATE_CONTROL"),
+                "event_offset": env("I360_T_EVENT_OFFSET", "EVENT_OFFSET"),
+                "system_event": env("I360_T_SYSTEM_EVENT", "SYSTEM_EVENT"),
+            },
+            airflow_url=env("AIRFLOW_API_URL").rstrip("/"), airflow_user=env("AIRFLOW_API_USER"), airflow_password=env("AIRFLOW_API_PASSWORD"),
+            airflow_token=env("AIRFLOW_API_TOKEN"), airflow_db_url=env("AIRFLOW_DB_URL"),
+            event_archive=env("I360_EVENT_ARCHIVE"), splunk_url=env("SPLUNK_URL").rstrip("/"), splunk_token=env("SPLUNK_TOKEN"), splunk_index=env("SPLUNK_INDEX"), splunk_sourcetypes=env("SPLUNK_SOURCETYPES"), splunk_search=env("SPLUNK_SEARCH"), dbt_artifacts=env("I360_DBT_ARTIFACTS"),
+            gateway_url=env("I360_GATEWAY_URL").rstrip("/"), gateway_token=env("I360_GATEWAY_TOKEN"),
+            schema_registry_file=env("I360_SCHEMA_REGISTRY_FILE"), pipelines_file=env("I360_PIPELINES_FILE", "config/pipelines.yml"),
+            webhook_secret=env("I360_WEBHOOK_SECRET"), ingest_token=env("I360_INGEST_TOKEN"),
+            observe_every_s=int(env("I360_OBSERVE_EVERY_S", "300") or 0), stale_minutes=int(env("I360_STALE_MINUTES", "90") or 90),
+            timezone=env("I360_TIMEZONE", "America/New_York"), alert_webhook=env("I360_ALERT_WEBHOOK"),
+            gate_system_event=env("I360_GATE_SYSTEM_EVENT", "EDB"), listener_stall_minutes=int(env("I360_LISTENER_STALL_MINUTES", "20") or 20),
+        )
+        s.rules_file = env("I360_RULES_FILE", "config/rules.yml")
+        s.taxonomy_file = env("I360_TAXONOMY_FILE", "config/taxonomy.yml")
+        s.rules = load_rules(s.rules_file)
+        # the rules file sets the defaults; an environment variable, when present, wins
+        if not env("I360_TIMEZONE") and s.rules.get("timezone"):
+            s.timezone = str(s.rules["timezone"])
+        th = s.rules.get("thresholds") or {}
+        if not env("I360_STALE_MINUTES") and th.get("stale_registry_minutes") is not None:
+            s.stale_minutes = int(th["stale_registry_minutes"])
+        if not env("I360_LISTENER_STALL_MINUTES") and th.get("listener_stall_minutes") is not None:
+            s.listener_stall_minutes = int(th["listener_stall_minutes"])
+        if not env("I360_GATE_SYSTEM_EVENT") and (s.rules.get("gate") or {}).get("system_event"):
+            s.gate_system_event = str(s.rules["gate"]["system_event"])
+        s.pipelines = load_pipelines(s.pipelines_file, s.accounting_domains)
+        return s
+
+    @property
+    def tz(self) -> ZoneInfo:
+        try:
+            return ZoneInfo(self.timezone)
+        except Exception:  # noqa: BLE001
+            return ZoneInfo("UTC")
+
+    def pipeline(self, dag_id: str) -> Pipeline | None:
+        return next((p for p in self.pipelines if p.dag_id == dag_id or p.id == dag_id), None)
+
+    def sla_deadline(self, p: Pipeline, business_date: str) -> datetime | None:
+        """The local-time deadline for a pipeline on a business date, as a naive UTC datetime, or None."""
+        if not p.sla:
+            return None
+        hh, mm = (int(x) for x in p.sla.split(":")[:2])
+        bd = date.fromisoformat(business_date)
+        # pipelines that run overnight close on the next calendar day
+        day = bd + timedelta(days=1) if p.channel in ("file", "outbound") else bd
+        local = datetime.combine(day, time(hh, mm), tzinfo=self.tz)
+        return local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+
+
+_DEFAULT_THRESHOLDS = {"stale_registry_minutes": 90, "listener_stall_minutes": 20, "box_open_minutes": 60, "submission_age_minutes": 240,
+                       "divergence_mads": 3.0, "baseline_dates": 20, "minimum_baseline_dates": 5}
+
+
+def load_rules(path: str) -> dict:
+    p = Path(path)
+    if not p.is_absolute():
+        p = ROOT / p
+    if not p.exists():
+        return {}
+    doc = yaml.safe_load(p.read_text()) or {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pipeline]:
+    p = Path(path)
+    if not p.is_absolute():
+        p = ROOT / p
+    if not p.exists():
+        return []
+    doc = yaml.safe_load(p.read_text()) or {}
+    out = []
+    for row in doc.get("pipelines") or []:
+        out.append(Pipeline(
+            id=str(row["id"]), dag_id=str(row.get("dag_id") or row["id"]), name=str(row.get("name") or row["id"]),
+            channel=str(row.get("channel") or "file"), domain=str(row.get("domain") or "Non-accounting"),
+            interfaces=tuple(str(x) for x in (row.get("interfaces") or [])), staging=tuple(str(x) for x in (row.get("staging") or [])),
+            intermediate=tuple(str(x) for x in (row.get("intermediate") or [])), marts=tuple(str(x) for x in (row.get("marts") or [])),
+            topic=str(row.get("topic") or ""), route=str(row.get("route") or ""), loader=str(row.get("loader") or ""), sla=str(row.get("sla") or ""),
+            accounting=str(row.get("domain") or "Non-accounting").lower() in (accounting_domains or {"accounting"}),
+        ))
+    return out
+
+
+_settings: Settings | None = None
+
+
+def settings() -> Settings:
+    global _settings
+    if _settings is None:
+        _settings = Settings.from_env()
+    return _settings
+
+
+def reset_settings(s: Settings | None = None) -> None:
+    global _settings
+    _settings = s

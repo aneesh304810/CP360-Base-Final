@@ -1,0 +1,54 @@
+# Integration 360 inside CP 360
+
+Integration 360 is a feature of CP 360, not a second system. The `integration360` package is vendored under
+`api/integration360` (from the Integration360 repository; see `api/integration360/VENDORED.md`) and the CP 360 API mounts it
+at `/integration360/...`, so the UI's two pages read it through the same `/api` the rest of CP 360 uses:
+
+| Page | What it is | Reads |
+|---|---|---|
+| Integration 360 - Run | the estate, each pipeline's history, run pages with the deployed DAG, column lineage with the day's bad data, the collection ledger, live reads | `/api/integration360/pipelines`, `/history`, `/runs`, `/findings`, `/dag`, `/lineage`, `/collection`, `/live` |
+| Integration 360 - Admin | one card per connector: the store, the Oracle control, stage 2 and target connections, the Airflow metadata database or REST API, the dbt artifacts, the log forwarder, the schema registry, alerts | `/api/integration360/admin/config`, `/admin/status`, `/admin/test/{key}`, `/admin/config` (POST, needs `I360_ADMIN_TOKEN`) |
+
+## How it is wired
+
+`api/app/routers_integration360.py` does three things when the API starts:
+
+1. points the package at its vendored config (`pipelines.yml`, `rules.yml`, `taxonomy.yml`, `schema_registry.yml`) unless the
+   `I360_*_FILE` variables say otherwise, and at a writable secrets file (`I360_SECRETS_FILE`, default `/tmp/i360.env`);
+2. loads that secrets file (what the Admin page saved), builds the settings and the sources, creates the `i360_*` and
+   `int360_*` tables in the store when they are missing, and puts both on `app.state` for the mounted routers;
+3. starts the in-process collection cycle only when `I360_OBSERVE_EVERY_S` is above zero.
+
+The store is the CP 360 database: `I360_STORE_URL` falls back to `CP_CATALOG_DB_DSN`. Set `I360_STORE_URL` to keep it elsewhere.
+The API log says `Integration 360 attached: store=... sources_on=[...]` on a good start, or `Integration 360 not attached: ...`
+with the reason.
+
+## Filling it
+
+- **Initial load, once.** From a laptop with the connectors configured, in the api folder with the same environment the API
+  has: `python -c "from integration360.cli import main; main(['collect','--since-days','60','--mode','initial'])"`. Or trigger the
+  Airflow DAG below with conf `{"since_days": 60, "mode": "initial"}`.
+- **Nightly.** The `integration360_collect` DAG (in the Integration360 repository under `integration/airflow/`) posts one
+  request per business date to `POST /integration360/collect`. Its `I360_API_URL` Airflow Variable is the CP 360 API's in-cluster
+  address, `http://cp-catalog-api.<namespace>.svc:8000`, with the shared secret or token the API has.
+- **Callbacks and the log forwarder** post to the same API: `/integration360/ingest/airflow`, `/ingest/dbt`, `/ingest/events`,
+  and the HEC path `/services/collector/event`.
+
+The collection ledger (`GET /api/integration360/collection`) says what was last collected and by whom. When it is failed, partial
+or older than thirty hours, the Run page shows "Reading the connectors live" and a run page for an uncollected date reads Airflow
+and the Oracle schemas directly, marked NOT COLLECTED, until the date is collected.
+
+## Dependencies
+
+`api/requirements.txt` carries what the package needs beside FastAPI: sqlalchemy, httpx, PyYAML, sqlglot (column lineage) and
+psycopg (the Airflow metadata database). The Dockerfile copies `api/integration360` next to `app`.
+
+## Keeping the copy current
+
+Change Integration 360 in its own repository, run its tests there, then from this repository:
+
+    scripts/sync-integration360.sh /path/to/Integration360
+    /path/to/a/python/with/fastapi api/test/test_integration360_embedded.py
+
+The embedded test mounts the vendored package on a bare FastAPI app with a SQLite store and checks the routes the UI reads.
+The previous CP 360-only ingest routes are kept, unmounted, in `api/app/_legacy_integration360_router.py` for reference.

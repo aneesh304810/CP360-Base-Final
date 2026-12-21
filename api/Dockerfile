@@ -8,6 +8,7 @@ RUN if [ -n "$PIP_INDEX_URL" ]; then \
       pip install --no-cache-dir --index-url "$PIP_INDEX_URL" -r /app/requirements.txt -r /app/ingestion-requirements.txt; \
     else pip install --no-cache-dir -r /app/requirements.txt -r /app/ingestion-requirements.txt; fi
 COPY api/app /app/app
+COPY api/integration360 /app/integration360
 COPY ingestion /app/ingestion
 COPY sql /app/sql
 EXPOSE 8000
