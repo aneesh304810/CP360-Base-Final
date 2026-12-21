@@ -317,7 +317,7 @@ function CorrectionsPanel({ th, p, date, initial }) {
     integration360Api.corrections(p.dag_id, date).then((r) => setRows(r.corrections || [])).catch(() => setRows([]));
   }, [p.dag_id, date]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!rows || !rows.length) return null;
-  const KIND = { corrected_file: ["corrected file", "#5b3fa6", "#e8e4f7"], reloaded: ["reloaded", "#5b3fa6", "#e8e4f7"], regressed: ["regressed", RED, "#fae0e2"], rerun: ["rerun", "#b8800f", "#fdf1d8"], restated: ["restated data", "#1168bd", "#e3eefb"], restated_by: ["rewritten later", "#1168bd", "#e3eefb"] };
+  const KIND = { corrected_file: ["corrected file", "#5b3fa6", "#e8e4f7"], reloaded: ["reloaded", "#5b3fa6", "#e8e4f7"], regressed: ["regressed", RED, "#fae0e2"], rerun: ["rerun", "#b8800f", "#fdf1d8"], backfill: ["backfill run", "#b8800f", "#fdf1d8"], restated: ["restated data", "#1168bd", "#e3eefb"], restated_by: ["rewritten later", "#1168bd", "#e3eefb"] };
   const when = (v) => String(v || "").replace("T", " ").slice(0, 16);
   return (
     <div data-corrections={rows.length} style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderLeft: "4px solid #5b3fa6", borderRadius: 10, padding: "10px 14px 12px" }}>
