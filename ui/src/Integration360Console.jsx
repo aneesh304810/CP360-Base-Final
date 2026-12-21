@@ -6,6 +6,7 @@ import HubWires from "./HubWires.jsx";
 import { FlowStrip, DagStrip } from "./HubBusiness.jsx";
 import LiveDag, { derivationOf } from "./LiveDag.jsx";
 import Integration360Files from "./Integration360Files.jsx";
+import Integration360Reconcile from "./Integration360Reconcile.jsx";
 import { businessDates, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur, fmtDay, fmtMonth } from "./integration360History.js";
 
 // Integration 360 console: three levels with an address each.
@@ -68,7 +69,7 @@ export default function Integration360Console({ t, initial }) {
 
   if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} filesInit={initial?.files || null} correctionsInit={initial?.corrections || null} />;
   if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} />;
-  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} />;
+  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} reconcileInit={initial?.reconcile} reconInit={initial?.recon} />;
 }
 
 /** The warning above the dashboard while no pipeline reports: which sources the service has, which it lacks, and where to connect them. */
@@ -118,10 +119,24 @@ export function CollectionBanner({ th, collection }) {
 }
 
 /* ------------------------------------------------------------------ level 1: dashboard */
-function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health, collection, go, crumbs, filesInit }) {
+function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health, collection, go, crumbs, filesInit, reconcileInit, reconInit }) {
   const [text, setText] = useState(q.q || "");
   // the File ingestion view: the registry over a window, read live through the service
-  const view = q.view === "files" ? "files" : "pipelines";
+  const view = q.view === "files" ? "files" : q.view === "reconcile" ? "reconcile" : "pipelines";
+  // the Reconcile view: every correction in the window, all pipelines
+  const rdays = Number(q.rdays) || 31;
+  const [correctionsAll, setCorrectionsAll] = useState(reconcileInit === undefined ? null : reconcileInit);
+  const [reconAll, setReconAll] = useState(reconInit === undefined ? null : reconInit);
+  useEffect(() => {
+    if (view !== "reconcile" || reconInit !== undefined) return;
+    setReconAll(null);
+    integration360Api.recon(end).then(setReconAll).catch((e) => setReconAll({ rows: [], error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+  }, [view, end]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (view !== "reconcile" || reconcileInit !== undefined) return;
+    setCorrectionsAll(null);
+    integration360Api.corrections(null, null, rdays).then((r) => setCorrectionsAll(r.corrections || [])).catch((e) => setCorrectionsAll({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+  }, [view, rdays]); // eslint-disable-line react-hooks/exhaustive-deps
   const fdays = Number(q.fdays) || 31;
   const [filesSummary, setFilesSummary] = useState(filesInit === undefined ? null : filesInit);
   useEffect(() => {
@@ -161,7 +176,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
           <button type="submit" style={{ font: "inherit", fontSize: 12.5, fontWeight: 600, padding: "8px 14px", border: `1px solid ${NAVY}`, background: NAVY, color: "#fff", borderRadius: "0 8px 8px 0", cursor: "pointer" }}>Search</button>
         </form>
         <div data-view-switch style={{ display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
-          {[["pipelines", "Pipelines"], ["files", "File ingestion"]].map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => go({ view: v === "pipelines" ? null : v })} style={{ font: "inherit", fontSize: 12, fontWeight: view === v ? 700 : 500, padding: "6px 12px", border: 0, background: view === v ? NAVY : th.panel, color: view === v ? "#fff" : th.text, cursor: "pointer" }}>{l}</button>)}
+          {[["pipelines", "Pipelines"], ["files", "File ingestion"], ["reconcile", "Reconcile"]].map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => go({ view: v === "pipelines" ? null : v })} style={{ font: "inherit", fontSize: 12, fontWeight: view === v ? 700 : 500, padding: "6px 12px", border: 0, background: view === v ? NAVY : th.panel, color: view === v ? "#fff" : th.text, cursor: "pointer" }}>{l}</button>)}
         </div>
         <div style={{ display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
           {["day", "week", "month"].map((pp) => <button key={pp} type="button" aria-pressed={period === pp} onClick={() => go({ period: pp })} style={{ font: "inherit", fontSize: 12, fontWeight: period === pp ? 700 : 600, padding: "7px 13px", border: 0, background: period === pp ? NAVY : th.panel, color: period === pp ? "#fff" : th.sub, cursor: "pointer", textTransform: "capitalize" }}>{pp}</button>)}
@@ -176,6 +191,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
       {health !== undefined && <SourcesBanner th={th} health={health} reporting={k.live} />}
       <CollectionBanner th={th} collection={collection} />
       {view === "files" && <Integration360Files t={th} summary={filesSummary} days={fdays} onDays={(d) => go({ fdays: d === 31 ? null : d })} />}
+      {view === "reconcile" && <Integration360Reconcile t={th} corrections={correctionsAll} hist={hist} days={rdays} date={end} recon={reconAll} onDays={(d) => go({ rdays: d === 31 ? null : d })} onOpen={(pid, bd) => go({ view: null, rdays: null, p: pid, d: bd })} />}
       {view === "pipelines" && <>
 
       {results && (
