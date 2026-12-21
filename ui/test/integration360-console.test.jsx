@@ -167,6 +167,17 @@ ok(/data-files-inconsistencies/.test(filesView) && /now allows zero rows/.test(f
 const filesErr = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-12-18T12:00:00Z", query: { view: "files" }, filesSummary: { error: "the control connection is not available: not configured" } }} />);
 ok(/data-files-summary="error"/.test(filesErr) && /control connection is not available/.test(filesErr), "without the control schema the view says so");
 ok(!/data-files-summary/.test(dash) && /data-view-switch/.test(dash), "the pipelines view is the default and carries the switch");
+// backfills and corrections: the history row is tagged with the files, the run page lists what changed from what to what
+const corrHist = JSON.parse(JSON.stringify(liveHist));
+Object.values(corrHist.dags).forEach((rows) => rows.forEach((r) => { if (r.business_date === "2026-11-27") { r.corrections = 2; r.corrected_files = ["RECCASHACTIVITIES"]; r.correction_kinds = ["corrected_file", "rerun"]; } }));
+const histCorr = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "history" }, history: corrHist, live: { dags: {} } }} />);
+ok(/data-corrected="2026-11-27"/.test(histCorr) && /corrected ×2/.test(histCorr) && /RECCASHACTIVITIES/.test(histCorr) && /corrected_file, rerun: RECCASHACTIVITIES/.test(histCorr), "a corrected date is tagged in the history table with its files and kinds", histCorr.slice(0, 200));
+const corrRows = [{ correction_key: "file:2026-11-27:RECCASHACTIVITIES:1", kind: "corrected_file", dag_id: "swp_cash_processing", business_date: "2026-11-27", file_name: "RECCASHACTIVITIES", before_status: "QUARANTINED", after_status: "ARCHIVED", before_error_code: "TRAILER_COUNT_MISMATCH", after_error_code: null, before_retry: 0, after_retry: 1, before_rows: null, after_rows: 15204, detected_at: "2026-11-28T09:30:00", detail: "RECCASHACTIVITIES: was QUARANTINED (TRAILER_COUNT_MISMATCH), now ARCHIVED, retry 0 to 1" },
+  { correction_key: "rerun:swp_cash_processing:manual__2", kind: "rerun", dag_id: "swp_cash_processing", business_date: "2026-11-27", file_name: null, run_key: "swp_cash_processing:manual__2", before_status: "failed", after_status: "success", detected_at: "2026-11-28T09:30:00", detail: "run 2 for the date: the previous run ended failed, this one success" }];
+const runCorr = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", d: "2026-11-27" }, corrections: { "swp_cash_processing:2026-11-27": corrRows } }} />);
+ok(/data-corrections="2"/.test(runCorr) && /Backfill and corrections on this date/.test(runCorr) && /data-correction="corrected_file"/.test(runCorr) && /QUARANTINED \(TRAILER_COUNT_MISMATCH\)/.test(runCorr) && /0 → 1/.test(runCorr) && /15,204/.test(runCorr) && /data-correction="rerun"/.test(runCorr) && /manual__2/.test(runCorr),
+  "the run page lists each correction: the file, before and after with codes, the retries, the rows, and the rerun", runCorr.slice(0, 200));
+ok(!/data-corrections=/.test(runOk), "a date without corrections has no panel");
 const linNone = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: { available: false } } }} />);
 ok(/No dbt manifest read by Integration 360 yet/.test(linNone) && /RAW_REC_CASH_ACTIVITIES/.test(linNone), "without a manifest the designed wiring stays, with a note");
 

@@ -66,7 +66,7 @@ export default function Integration360Console({ t, initial }) {
       {p && q.d && <><span style={{ color: "#9aa7b2" }}>{"›"}</span><span style={{ fontWeight: 700, fontFamily: MONO }}>{q.d}</span></>}
     </div>);
 
-  if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} filesInit={initial?.files || null} />;
+  if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} filesInit={initial?.files || null} correctionsInit={initial?.corrections || null} />;
   if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} />;
   return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} />;
 }
@@ -309,6 +309,39 @@ function FilesPanel({ th, files, date, title }) {
     </div>);
 }
 
+/** The backfills and corrections Integration 360 saw on one business date of one pipeline: which file, from what to what, and the reruns. */
+function CorrectionsPanel({ th, p, date, initial }) {
+  const [rows, setRows] = useState(initial === undefined ? null : initial);
+  useEffect(() => {
+    if (initial !== undefined || !p.dag_id) return;
+    integration360Api.corrections(p.dag_id, date).then((r) => setRows(r.corrections || [])).catch(() => setRows([]));
+  }, [p.dag_id, date]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!rows || !rows.length) return null;
+  const KIND = { corrected_file: ["corrected file", "#5b3fa6", "#e8e4f7"], reloaded: ["reloaded", "#5b3fa6", "#e8e4f7"], regressed: ["regressed", RED, "#fae0e2"], rerun: ["rerun", "#b8800f", "#fdf1d8"] };
+  const when = (v) => String(v || "").replace("T", " ").slice(0, 16);
+  return (
+    <div data-corrections={rows.length} style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderLeft: "4px solid #5b3fa6", borderRadius: 10, padding: "10px 14px 12px" }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", fontSize: 11.5, color: th.sub }}>
+        <b style={{ fontSize: 12.5, color: th.text }}>Backfill and corrections on this date</b>
+        <span>{rows.length} change{rows.length > 1 ? "s" : ""} seen since the date was first observed · the registry overwrites its row, so this is the only record of what it was before</span>
+      </div>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, marginTop: 8 }}>
+        <thead><tr style={{ color: th.sub, textAlign: "left" }}>{["Kind", "File", "Before", "After", "Retries", "Rows", "Seen", "What changed"].map((h) => <th key={h} style={{ fontWeight: 700, padding: "4px 8px", borderBottom: `1px solid ${th.border}` }}>{h}</th>)}</tr></thead>
+        <tbody>{rows.map((c) => { const k = KIND[c.kind] || [c.kind, th.text, "#eef2f6"]; return (
+          <tr key={c.correction_key} data-correction={c.kind}>
+            <td style={{ padding: "4px 8px" }}><Chip bg={k[2]} fg={k[1]}>{k[0]}</Chip></td>
+            <td style={{ padding: "4px 8px", fontFamily: MONO, color: th.text }}>{c.file_name || (c.run_key ? String(c.run_key).split(":").slice(1).join(":") : "")}</td>
+            <td style={{ padding: "4px 8px", fontFamily: MONO, color: /QUARANTINED|FAILED|failed/.test(String(c.before_status)) ? RED : th.text }}>{c.before_status || ""}{c.before_error_code ? ` (${c.before_error_code})` : ""}</td>
+            <td style={{ padding: "4px 8px", fontFamily: MONO, color: /ARCHIVED|success/.test(String(c.after_status)) ? TEAL : RED }}>{c.after_status || ""}{c.after_error_code ? ` (${c.after_error_code})` : ""}</td>
+            <td style={{ padding: "4px 8px", fontFamily: MONO }}>{c.before_retry != null && c.after_retry != null && c.before_retry !== c.after_retry ? `${c.before_retry} → ${c.after_retry}` : ""}</td>
+            <td style={{ padding: "4px 8px", fontFamily: MONO }}>{c.before_rows != null || c.after_rows != null ? `${c.before_rows == null ? "" : Number(c.before_rows).toLocaleString()} → ${c.after_rows == null ? "" : Number(c.after_rows).toLocaleString()}` : ""}</td>
+            <td style={{ padding: "4px 8px", fontFamily: MONO, color: th.sub }}>{when(c.detected_at)}</td>
+            <td style={{ padding: "4px 8px", color: th.text }}>{c.detail || ""}</td>
+          </tr>); })}</tbody>
+      </table>
+    </div>);
+}
+
 /** The deployed DAG from Integration 360 for a pipeline and business date; null until it answers, {available:false} when Airflow is not connected. */
 function useLiveDag(p, date, dagInit, want) {
   const [dag, setDag] = useState(dagInit && p.dag_id ? dagInit[p.dag_id] || null : null);
@@ -377,7 +410,7 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
           </div>
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", minWidth: 860, borderCollapse: "collapse", fontSize: 12 }}>
-              <thead><tr style={{ textAlign: "left", color: th.sub, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.4 }}>{["Business date", "State", "Duration", "Failed task", "Failing checks", "Bad records", "Date closed", "Note"].map((h) => <th key={h} style={{ padding: "8px 12px", borderBottom: `1px solid ${th.border}` }}>{h}</th>)}</tr></thead>
+              <thead><tr style={{ textAlign: "left", color: th.sub, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.4 }}>{["Business date", "State", "Duration", "Failed task", "Failing checks", "Bad records", "Date closed", "Corrected", "Note"].map((h) => <th key={h} style={{ padding: "8px 12px", borderBottom: `1px solid ${th.border}` }}>{h}</th>)}</tr></thead>
               <tbody>{shown.map((r) => (
                 <tr key={r.business_date} style={{ borderBottom: `1px solid ${th.bg}` }}>
                   <td style={{ padding: "8px 12px", fontFamily: MONO }}><span role="link" tabIndex={0} onClick={() => r.status !== "none" && go({ d: r.business_date })} style={{ color: BLUE, cursor: "pointer" }}>{r.business_date}</span></td>
@@ -387,6 +420,7 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
                   <td style={{ padding: "8px 12px", fontFamily: MONO, color: th.text }}>{(r.check_names || []).join(", ") || (r.failing_checks ? r.failing_checks : "")}</td>
                   <td style={{ padding: "8px 12px", fontFamily: MONO, color: (r.bad_rows || 0) ? RED : th.text }}>{r.bad_rows || 0}</td>
                   <td style={{ padding: "8px 12px", color: r.closed === "open" ? AMBER : th.sub }}>{r.closed || ""}</td>
+                  <td style={{ padding: "8px 12px" }}>{r.corrections ? <span data-corrected={r.business_date} title={`${(r.correction_kinds || []).join(", ")}${(r.corrected_files || []).length ? ": " + r.corrected_files.join(", ") : ""}`}><Chip bg="#e8e4f7" fg="#5b3fa6">corrected ×{r.corrections}</Chip>{(r.corrected_files || []).length ? <span style={{ fontFamily: MONO, fontSize: 10.5, color: th.sub, marginLeft: 6 }}>{r.corrected_files.slice(0, 2).join(", ")}{r.corrected_files.length > 2 ? ` +${r.corrected_files.length - 2}` : ""}</span> : null}</span> : ""}</td>
                   <td style={{ padding: "8px 12px", color: th.sub }}>{r.note ? "yes" : ""}</td>
                 </tr>))}</tbody>
             </table>
@@ -474,7 +508,7 @@ function LiveReadPanel({ th, p, date, read }) {
 }
 
 /* ------------------------------------------------------------------ level 3: run */
-function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings, go, crumbs, dagInit, collection, liveInit, filesInit }) {
+function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings, go, crumbs, dagInit, collection, liveInit, filesInit, correctionsInit }) {
   const view = useMemo(() => pipelineView(p), [p]);
   const files = useFiles(p, date, filesInit, p.channel === "file");
   const rows = hist[p.id] || [];
@@ -525,6 +559,7 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
       </div>
       {notCollected && <LiveReadPanel th={th} p={p} date={date} read={liveRead} />}
       {dag && dag.available && <div data-run-dag style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}><LiveDag t={th} dag={dag} title="What ran, task by task" compact /></div>}
+      <CorrectionsPanel th={th} p={p} date={date} initial={correctionsInit && p.dag_id ? correctionsInit[`${p.dag_id}:${date}`] : undefined} />
       {p.channel === "file" && <FilesPanel th={th} files={files} date={date} />}
       <RunDetail t={t} p={p} view={view} S={S} cases={cases} onPickCase={setScen} L={liveForDate} folded />
       <div data-notes style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden" }}>
