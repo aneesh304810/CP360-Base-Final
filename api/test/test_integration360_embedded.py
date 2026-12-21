@@ -53,8 +53,20 @@ col = c.get("/integration360/collection")
 ok(col.status_code == 200 and col.json()["live_fallback"] is True and col.json()["reason"] == "nothing has been collected yet", "the collection ledger says nothing collected yet", col.text[:200])
 cfg = c.get("/integration360/admin/config")
 ok(cfg.status_code == 200 and any(x["key"] == "oracle" for x in cfg.json()["connectors"]) and cfg.json().get("writable") is False, "the admin page's config answers, read-only without I360_ADMIN_TOKEN", cfg.text[:200])
-ad = c.get("/integration360/admin/status")
-ok(ad.status_code == 200, "the admin status answers")
+import time as _t  # noqa: E402
+t0 = _t.time(); ad = c.get("/integration360/admin/status"); took = _t.time() - t0
+ok(ad.status_code == 200 and len(ad.json()["connectors"]) == 15 and ad.json()["connectors"][0]["key"] == "store", "the admin status answers for every connector, the store first", ad.text[:200])
+import integration360.admin as _adm  # noqa: E402
+_orig = _adm.check
+def _slow(key, transport=None):
+    if key == "gateway":
+        _t.sleep(3)
+    return _orig(key, transport)
+_adm.check = _slow
+t0 = _t.time(); rows = _adm.check_all(timeout_s=1.0); took = _t.time() - t0
+_adm.check = _orig
+gw = next(r for r in rows if r["key"] == "gateway")
+ok(gw["state"] == "failed" and "timed out" in gw["detail"] and took < 3, "a connector that hangs reports timed out and does not hold the others", (gw, round(took, 1)))
 dag = c.get("/integration360/dag/swp_positions_processing")
 ok(dag.status_code == 200 and dag.json()["available"] is False and "Airflow connectors are off" in dag.json()["reason"], "without Airflow the DAG endpoint says what to connect")
 lv = c.get("/integration360/live/swp_positions_processing", params={"date": "2026-12-18"})

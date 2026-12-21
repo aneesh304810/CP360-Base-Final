@@ -25,6 +25,8 @@ ok(html.includes("Save &amp; apply") && html.includes("Admin token"), "save and 
 const ro = renderToStaticMarkup(<Integration360Admin t={t} initial={{ config: { ...config, writable: false }, status }} />);
 ok(ro.includes("read-only") && ro.includes("set I360_ADMIN_TOKEN on the service"), "without an admin token the page says it is read-only and how to enable saving");
 const down = renderToStaticMarkup(<Integration360Admin t={t} initial={{ unreachable: true }} />);
+const nostat = renderToStaticMarkup(<Integration360Admin t={t} initial={{ config, status: null }} />);
+ok(nostat.includes('data-connector="store"') && nostat.includes("not configured") && !nostat.includes("data-loading"), "with the config alone the cards render; a connector without a check reads not configured");
 const nm = renderToStaticMarkup(<Integration360Admin t={t} initial={{ unreachable: true, mountError: "ModuleNotFoundError: No module named 'sqlalchemy'" }} />);
 ok(nm.includes("data-not-mounted") && !nm.includes("data-unreachable") && nm.includes("did not start inside it") && nm.includes("No module named &#x27;sqlalchemy&#x27;") && nm.includes("pip install -r requirements.txt"), "when the API is up but the package failed to import, the page shows the reason and the install step");
 ok(down.includes("data-unreachable") && down.includes("runs inside the CP 360 API") && down.includes("uvicorn app.main:app") && down.includes("/api/integration360/health") && down.includes("docs/INTEGRATION360.md"), "when the service is down the page says it lives in the CP 360 API and how to reach it");

@@ -44,7 +44,7 @@ export const HOW_TO_CONNECT = {
 };
 
 const Chip = ({ bg, fg, children }) => <span style={{ display: "inline-block", fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: bg, color: fg }}>{children}</span>;
-const stateChip = (st) => st === "ok" ? <Chip bg="#e6f4f2" fg={TEAL}>connected</Chip> : st === "failed" ? <Chip bg="#fbeeee" fg={RED}>failed</Chip> : <Chip bg="#eef2f6" fg={MUTE}>not configured</Chip>;
+const stateChip = (st) => st === "ok" ? <Chip bg="#e6f4f2" fg={TEAL}>connected</Chip> : st === "failed" ? <Chip bg="#fbeeee" fg={RED}>failed</Chip> : st === "checking" ? <Chip bg="#fdf1d8" fg="#b8800f">checking…</Chip> : <Chip bg="#eef2f6" fg={MUTE}>not configured</Chip>;
 
 export default function Integration360Admin({ t, initial }) {
   const th = theme(t);
@@ -56,11 +56,18 @@ export default function Integration360Admin({ t, initial }) {
   const [edits, setEdits] = useState({});
   const [busy, setBusy] = useState({});
   const [msg, setMsg] = useState({});
+  const [checking, setChecking] = useState(!initial);   // the connector checks are still running on the API
   useEffect(() => {
     if (initial) return;
-    Promise.all([integration360Api.adminConfig(), integration360Api.adminStatus()])
-      .then(([c, s]) => { setConfig(c); setStatus(s); setUnreachable(false); setMountError(null); })
+    // the config answers at once; the status runs every connector's check (Oracle connects, Airflow, the gateway) and takes seconds,
+    // so the cards are drawn first and the states fill in when the checks arrive
+    integration360Api.adminConfig()
+      .then((c) => { setConfig(c); setUnreachable(false); setMountError(null); })
       .catch(() => { setUnreachable(true); integration360Api.health().then((h) => { if (h && h.mounted === false) setMountError(h.error || "unknown"); }).catch((e) => { const m = /\{.*\}/.exec(String(e && e.message || "")); try { const j = m ? JSON.parse(m[0]) : null; if (j && j.mounted === false) setMountError(j.error || "unknown"); } catch { /* not the mount error */ } }); });
+    integration360Api.adminStatus()
+      .then((s) => setStatus(s))
+      .catch(() => setStatus({ connectors: [], error: "the connector checks did not answer; press Test on a card to check it alone" }))
+      .finally(() => setChecking(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const keepToken = (v) => { setToken(v); try { if (typeof window !== "undefined") window.sessionStorage.setItem("i360_admin_token", v); } catch { /* private window */ } };
   const byKey = Object.fromEntries(((status && status.connectors) || []).map((c) => [c.key, c]));
@@ -87,7 +94,9 @@ export default function Integration360Admin({ t, initial }) {
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <h2 style={{ margin: 0, fontSize: 18, color: NAVY }}>Integration 360 · Admin</h2>
         <span style={{ color: th.sub }}>connectors of the Integration 360 service: enter, test, apply</span>
-        {config && <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>{counts.ok ? <Chip bg="#e6f4f2" fg={TEAL}>{counts.ok} connected</Chip> : null}{counts.failed ? <Chip bg="#fbeeee" fg={RED}>{counts.failed} failed</Chip> : null}{counts.off ? <Chip bg="#eef2f6" fg={MUTE}>{counts.off} not configured</Chip> : null}</span>}
+        {config && checking && <span data-checking style={{ marginLeft: "auto", color: th.sub, fontSize: 11.5 }}>checking every connector… the cards below fill in as the checks answer</span>}
+        {config && !checking && status && status.error && <span style={{ marginLeft: "auto", color: RED, fontSize: 11.5 }}>{status.error}</span>}
+        {config && !checking && !(status && status.error) && <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>{counts.ok ? <Chip bg="#e6f4f2" fg={TEAL}>{counts.ok} connected</Chip> : null}{counts.failed ? <Chip bg="#fbeeee" fg={RED}>{counts.failed} failed</Chip> : null}{counts.off ? <Chip bg="#eef2f6" fg={MUTE}>{counts.off} not configured</Chip> : null}</span>}
       </div>
 
       {unreachable && mountError && (
@@ -110,6 +119,7 @@ export default function Integration360Admin({ t, initial }) {
           </ol>
         </div>)}
 
+      {!config && !unreachable && <div data-loading style={{ ...panel, marginTop: 12, color: th.sub }}>Loading the connectors from the API…</div>}
       {config && (
         <div style={{ ...panel, marginTop: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <label htmlFor="i360tok" style={{ fontWeight: 700 }}>Admin token</label>
@@ -118,7 +128,7 @@ export default function Integration360Admin({ t, initial }) {
         </div>)}
 
       {config && connectors.map((c) => {
-        const st = byKey[c.key] || {}; const state = st.state || "off"; const how = HOW_TO_CONNECT[c.key] || [];
+        const st = byKey[c.key] || {}; const state = st.state || (checking ? "checking" : "off"); const how = HOW_TO_CONNECT[c.key] || [];
         return (
           <div key={c.key} data-connector={c.key} style={{ ...panel, marginTop: 12, borderLeft: `4px solid ${state === "ok" ? TEAL : state === "failed" ? RED : th.border}` }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -127,7 +137,7 @@ export default function Integration360Admin({ t, initial }) {
               {st.checked_at && <span style={{ marginLeft: "auto", fontFamily: MONO, fontSize: 10.5, color: th.sub }}>checked {String(st.checked_at).replace("T", " ").slice(0, 16)}</span>}
             </div>
             <div style={{ color: th.sub, marginTop: 4 }}>{c.why}</div>
-            {state !== "ok" && how.length > 0 && (
+            {state !== "ok" && state !== "checking" && how.length > 0 && (
               <div data-how style={{ marginTop: 8, padding: "8px 12px", background: state === "failed" ? "#fdf3f3" : "#f6f8fb", borderRadius: 8, fontSize: 12 }}>
                 <b style={{ color: state === "failed" ? RED : NAVY }}>{state === "failed" ? "Failing: check the values below and test again." : "Not connected yet. How to connect:"}</b>
                 <div style={{ marginTop: 4 }}>{how[0]}</div><div style={{ marginTop: 2, color: th.sub }}>{how[1]}</div>
