@@ -13,7 +13,7 @@ import HubDesign from "../src/HubDesign.jsx";
 import HubErrorPlay from "../src/HubErrorPlay.jsx";
 import HubSlides, { SLIDES, CHAPTERS, PLAIN, DOORS, BENEFITS, WITHOUT_HUB, WITH_HUB, STORY } from "../src/HubSlides.jsx";
 import { DEVSECOPS, DEVSECOPS_SLIDE } from "../src/HubDevSecOpsSlide.jsx";
-import HubQuarantine, { CLASSES, RULE, DECIDE, DAY, DAY_COLUMNS, EXCEPTION_FLOW, EXCEPTIONS, EXCEPTION_COLUMNS, EXCEPTION_NEEDS } from "../src/HubQuarantine.jsx";
+import HubQuarantine, { CLASSES, RULE, DECIDE, DAY, DAY_COLUMNS, EXCEPTION_FLOW, EXCEPTIONS, EXCEPTION_COLUMNS, EXCEPTION_NEEDS, CORRECTION_KINDS, CORRECTION_LAYERS, CORRECTION_LAYERS_COLUMNS, CORRECTION_RULES } from "../src/HubQuarantine.jsx";
 import { DOCS_SLIDES, LOADER_STEPS, LOADER_EXITS, REGISTRY_RULES, DBT_LAYERS, ONE_ROW, CODE_GAPS } from "../src/HubDocsSlides.jsx";
 import { PLAYS, MOOD } from "../src/hubErrorPlays.js";
 import { ROLE, USES, GOVERNS, SOLVES, WITHOUT, I360, PIPELINE, STEP_DETAIL, DAG_DETAIL, POSITIONS_LINEAGE, SCENARIOS, businessMarkdown } from "../src/hubBusiness.js";
@@ -216,5 +216,10 @@ ok(EXCEPTIONS.length === 7 && EXCEPTIONS.every((r) => r.length === EXCEPTION_COL
 const qz = renderToStaticMarkup(<HubBusiness t={tLight} initial={{ tab: "Error handling" }} />);
 ok(/data-section="quarantine"/.test(qz) && /data-class="reject"/.test(qz) && /data-class="hold"/.test(qz) && /data-class="exception"/.test(qz) && /Reject the file, hold the row, or raise the exception/.test(qz) && (qz.match(/data-rule="reject"/g) || []).length === 5 && (qz.match(/data-rule="hold"/g) || []).length === 9 && /End-of-day positions/.test(qz) && /no FX rate|no rate for the currency/.test(qz) && /Trade booked to the wrong account/.test(qz) && /Prior-period handling/.test(qz) && /The option to resist/.test(qz) && /data-play="quarantine"/.test(qz), "the Error handling tab carries the plays and, below them, the design section: the three classes, the rules, the accounting day table, the business exceptions and what Integration 360 needs");
 ok(!/testbbh|apps\.ocp|https?:\/\/|CPACC|PBDWHDBT|2483|\.internal|billing-sftp|SEI|BBH/.test(fs.readFileSync(path.join(SRC, "HubQuarantine.jsx"), "utf8")), "the quarantine section names no host, schema owner, link, port or house name");
+const qh = renderToStaticMarkup(<HubQuarantine t={tLight} />);
+ok(CORRECTION_KINDS.map((c) => c.key).join() === "redelivery,backfill,restatement" && CORRECTION_LAYERS.length === 7 && CORRECTION_LAYERS_COLUMNS.length === 4 && CORRECTION_RULES.length === 4 && CORRECTION_LAYERS.every((r) => r.length === 4),
+  "the corrections design: three kinds, seven layers with four columns each, four rules");
+ok(/data-section="corrections"/.test(qh) && /data-correction-kind="restatement"/.test(qh) && /SRC_BUSINESS_DATE/.test(qh) && /snapshot/.test(qh) && /REOPENED/.test(qh) && /CP_CORRECTION_LOG/.test(qh) && /Prior periods adjust, they do not rewind/.test(qh) && /Until the design lands/.test(qh),
+  "the corrections section renders below the exceptions: the two dates on every row, the snapshot, the reopened date, the correction log, the prior-period rule and what Integration 360 does meanwhile");
 if (BAD) { console.log(`\n${BAD} assertion(s) failed`); process.exit(1); }
 console.log("\nhub-business assertions pass");

@@ -73,6 +73,35 @@ export const EXCEPTION_NEEDS = [
   ["Prior-period handling", "A correction for a closed date posts as an adjustment on the day it arrives, linked to the original date, never by reopening and rewriting the closed date."],
 ];
 
+// ---- Corrections, backfills and restatements: what the orchestrator and the models do today, and what the design asks of them
+export const CORRECTION_KINDS = [
+  { key: "redelivery", name: "Technical re-delivery", colour: VIOLET, when: "A file was quarantined or failed and the sender drops a corrected file for the same business date.",
+    today: "The loader resets the registry row to RECEIVED, counts a retry and reloads; Airflow runs it as an ordinary task; dbt rebuilds the date. The old error code is overwritten.",
+    design: "Keep it, but version it: the registry keeps every attempt (a LOAD_VERSION per FILE_NAME and BUSINESS_DATE, the superseded row kept with its error), and RAW rows carry the version through FILE_REGISTRY_ID so stage 2 can say which load a row came from." },
+  { key: "backfill", name: "Backfill of a date", colour: AMBER, when: "A date is run again days later: a missed delivery, a fix in a model, a failed run cleared.",
+    today: "An Airflow backfill or manual run for the old logical date; dbt builds that business date again and the merge updates rows in place. Nothing records why.",
+    design: "A correction run is a declared run: dag_run.conf carries business_date, mode: correction, reason and ticket; the run id says backfill. DATE_CONTROL reopens the date (REOPENED, CORRECTION_COUNT, LAST_CORRECTION_TS) and closes it again only when the rerun reconciles." },
+  { key: "restatement", name: "Business restatement", colour: TEAL, when: "A value was booked wrong on day 1 and corrected on the platform days later; the correction arrives inside a later day's normal file.",
+    today: "Nothing marks it. The later file archives cleanly, dbt merges by key, the day 1 row is overwritten and the old value is gone. Only an UPD_DATE later than the row's own date remains, where the model sets one.",
+    design: "Two dates on every row and a snapshot behind every current-state table, so a restatement is a fact the data states, not a guess an observer makes." },
+];
+export const CORRECTION_LAYERS_COLUMNS = ["Layer", "What it does today", "What the design asks", "What Integration 360 reads from it"];
+export const CORRECTION_LAYERS = [
+  ["File loader and registry", "One row per file and date; a corrected file overwrites it; RETRY_COUNT is the only trace.", "LOAD_VERSION per file and date; the superseded row kept; a RELOAD_REQUESTED state for a controlled reload of an archived date, never a silent duplicate load.", "Which file was re-delivered, which version is live, what the earlier version failed with."],
+  ["Airflow", "Scheduled runs per logical date; backfill__ and manual__ run ids; conf carries the business date.", "A correction DAG, or params on the ingestion DAG: mode (scheduled, correction, backfill), reason, ticket, the dates touched. It writes to DATE_CONTROL and posts its outcome to Integration 360 like any run.", "Run mode and reason per run; which dates a correction run touched; the rerun against the first run."],
+  ["dbt models", "Incremental merge on business keys: the latest row wins, the previous value is lost; UPD_DATE on some tables.", "Every model row stamps SRC_BUSINESS_DATE (the file the value came in) beside EFFECTIVE_DATE (the date the value belongs to), plus LOAD_RUN_ID and UPD_DATE; a dbt snapshot (SCD2) on every current-state table: positions, lots, trades, entities, balances, accruals.", "A restatement is SRC_BUSINESS_DATE later than EFFECTIVE_DATE: counted per table and per earlier date, with the before and after kept in the snapshot."],
+  ["dbt tests", "Not null, accepted values, relationships per model.", "A restatement test per current-state table that warns when today's load rewrote earlier dates, with the count; an accounting test that fails when a closed accounting date is rewritten without a correction run.", "The test result with its count is the same finding the page already shows for any test."],
+  ["Date control", "PENDING, triggered, complete; one ingestion and one transformation run id per date.", "REOPENED state; CORRECTION_COUNT; LAST_CORRECTION_TS; the correction run ids kept beside the first ones; a closed accounting date reopens only through a correction run.", "Whether a date was reopened, by which run, and whether it closed again."],
+  ["Correction log", "None.", "A CP_CORRECTION_LOG table in the hub, written by the snapshot diff after each load: business date, effective date, table, business key, the columns that changed, before and after, source file, run id, reason. Values stay in the hub.", "Counts, dates, tables, columns changed and the files that carried them; never the values, which the console's rules forbid."],
+  ["Consumers", "Receive the rewritten row with no sign it was rewritten.", "RESTATED flag and RESTATED_FROM_DATE on published rows, and a restatement feed per business date, so reporting can re-run the affected dates on purpose.", "Which published dates carry restated rows, to show against the date they were first published."],
+];
+export const CORRECTION_RULES = [
+  ["Never overwrite silently", "A correction that reaches a table leaves a trace the table itself states: a version on the file, two dates on the row, a snapshot behind the table. An observer should read corrections, not infer them."],
+  ["Declare the correction run", "A rerun of a closed date is a decision somebody made for a reason. It carries the reason and the ticket in the run's conf, reopens the date, and closes it again only by reconciling."],
+  ["Prior periods adjust, they do not rewind", "For an accounting date already closed and reported, the correction posts as an adjustment dated the day it arrives, linked to the original date. The original date's figures stay as they were published, with the restatement noted against them."],
+  ["Keep the before value in the hub, show the fact outside it", "The snapshot and the correction log hold what changed from what to what. Integration 360 shows that a correction happened, how many rows, which dates, which files; the values are looked up in the hub by the people entitled to."],
+];
+
 const RULE_WORD = { reject: "All or none", hold: "Row quarantine", exception: "Exception" };
 const RULE_COLOUR = { reject: RED, hold: AMBER, exception: VIOLET };
 
@@ -138,5 +167,27 @@ export default function HubQuarantine({ t }) {
 
       <Head kicker="What this needs in the design" title="Four things Integration 360 has to carry" />
       <Cards rows={EXCEPTION_NEEDS} accent={VIOLET} />
+
+      <div data-section="corrections" style={{ marginTop: 26, borderTop: `1px solid ${border}`, paddingTop: 6 }}>
+        <Head kicker="Corrections, backfills and restatements · the design" title="A correction must leave a trace the data itself states" line="Three things look alike on the page and are not: a corrected file re-delivered after a quarantine, a date run again days later, and a value booked wrong on day one and corrected on day five inside a normal file. Today the hub overwrites in all three cases, and the only evidence is a retry count, a run id prefix, or an update date later than the row's own date. The design makes each one declared, versioned and reconcilable." />
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 12 }}>
+          {CORRECTION_KINDS.map((c) => (
+            <div key={c.key} data-correction-kind={c.key} style={{ border: `1px solid ${border}`, borderRadius: 12, overflow: "hidden", background: panel }}>
+              <div style={{ padding: "10px 14px", background: c.colour, color: "#fff", fontSize: 13.5, fontWeight: 800 }}>{c.name}</div>
+              <div style={{ padding: "10px 14px", display: "grid", gap: 8, fontSize: 11.5, lineHeight: 1.5, color: sub }}>
+                <div><b style={{ color: text }}>When.</b> {c.when}</div>
+                <div><b style={{ color: text }}>Today.</b> {c.today}</div>
+                <div><b style={{ color: text }}>The design.</b> {c.design}</div>
+              </div>
+            </div>))}
+        </div>
+
+        <Head kicker="Layer by layer" title="What Airflow, dbt, the loader and the date control each have to do" line="The orchestrator cannot know a value is a correction, and the models forget the old value the moment they merge the new one. So the design puts the knowledge where it exists: the loader versions the file, the correction run declares itself, every row carries the date it came in beside the date it belongs to, and a snapshot keeps what the merge would otherwise destroy." />
+        <Table columns={CORRECTION_LAYERS_COLUMNS} rows={CORRECTION_LAYERS} />
+
+        <Head kicker="The rules" title="Four rules for any correction" />
+        <Cards rows={CORRECTION_RULES} accent={TEAL} />
+        <div style={{ marginTop: 10, padding: "10px 14px", borderRadius: 10, background: NAVY, color: "#fff", fontSize: 12.5, lineHeight: 1.5 }}><b>Until the design lands,</b> Integration 360 infers what the hub does not state: it remembers each registry row and notices it change, tags backfill and manual runs by their run id and timing, and counts rows whose update date is later than their own date in the tables each pipeline names. The design turns those inferences into facts the hub records itself.</div>
+      </div>
     </div>);
 }
