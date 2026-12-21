@@ -25,6 +25,8 @@ ok(html.includes("Save &amp; apply") && html.includes("Admin token"), "save and 
 const ro = renderToStaticMarkup(<Integration360Admin t={t} initial={{ config: { ...config, writable: false }, status }} />);
 ok(ro.includes("read-only") && ro.includes("set I360_ADMIN_TOKEN on the service"), "without an admin token the page says it is read-only and how to enable saving");
 const down = renderToStaticMarkup(<Integration360Admin t={t} initial={{ unreachable: true }} />);
+const nm = renderToStaticMarkup(<Integration360Admin t={t} initial={{ unreachable: true, mountError: "ModuleNotFoundError: No module named 'sqlalchemy'" }} />);
+ok(nm.includes("data-not-mounted") && !nm.includes("data-unreachable") && nm.includes("did not start inside it") && nm.includes("No module named &#x27;sqlalchemy&#x27;") && nm.includes("pip install -r requirements.txt"), "when the API is up but the package failed to import, the page shows the reason and the install step");
 ok(down.includes("data-unreachable") && down.includes("runs inside the CP 360 API") && down.includes("uvicorn app.main:app") && down.includes("/api/integration360/health") && down.includes("docs/INTEGRATION360.md"), "when the service is down the page says it lives in the CP 360 API and how to reach it");
 ok(["store", "oracle", "staging", "target", "airflow_db", "airflow", "dbt", "splunk", "archive", "gateway", "landing", "registry", "ingest", "alerts", "admin"].every((k) => HOW_TO_CONNECT[k] && HOW_TO_CONNECT[k].length === 2), "every connector the service has carries two lines of instructions");
 ok(!JSON.stringify(HOW_TO_CONNECT).match(/testbbh|apps\.ocp|https?:\/\/[a-z0-9.-]+\.(com|net)|@bbh|CPACC|PBDWHDBT|2483/), "the instructions name no host, owner or credential");

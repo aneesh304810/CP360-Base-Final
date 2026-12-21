@@ -51,6 +51,7 @@ export default function Integration360Admin({ t, initial }) {
   const [config, setConfig] = useState(initial?.config || null);
   const [status, setStatus] = useState(initial?.status || null);
   const [unreachable, setUnreachable] = useState(initial?.unreachable || false);
+  const [mountError, setMountError] = useState(initial?.mountError || null);   // the API answered, but Integration 360 did not start inside it
   const [token, setToken] = useState(() => { try { return (typeof window !== "undefined" && window.sessionStorage.getItem("i360_admin_token")) || ""; } catch { return ""; } });
   const [edits, setEdits] = useState({});
   const [busy, setBusy] = useState({});
@@ -58,8 +59,8 @@ export default function Integration360Admin({ t, initial }) {
   useEffect(() => {
     if (initial) return;
     Promise.all([integration360Api.adminConfig(), integration360Api.adminStatus()])
-      .then(([c, s]) => { setConfig(c); setStatus(s); setUnreachable(false); })
-      .catch(() => setUnreachable(true));
+      .then(([c, s]) => { setConfig(c); setStatus(s); setUnreachable(false); setMountError(null); })
+      .catch(() => { setUnreachable(true); integration360Api.health().then((h) => { if (h && h.mounted === false) setMountError(h.error || "unknown"); }).catch((e) => { const m = /\{.*\}/.exec(String(e && e.message || "")); try { const j = m ? JSON.parse(m[0]) : null; if (j && j.mounted === false) setMountError(j.error || "unknown"); } catch { /* not the mount error */ } }); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const keepToken = (v) => { setToken(v); try { if (typeof window !== "undefined") window.sessionStorage.setItem("i360_admin_token", v); } catch { /* private window */ } };
   const byKey = Object.fromEntries(((status && status.connectors) || []).map((c) => [c.key, c]));
@@ -89,7 +90,16 @@ export default function Integration360Admin({ t, initial }) {
         {config && <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>{counts.ok ? <Chip bg="#e6f4f2" fg={TEAL}>{counts.ok} connected</Chip> : null}{counts.failed ? <Chip bg="#fbeeee" fg={RED}>{counts.failed} failed</Chip> : null}{counts.off ? <Chip bg="#eef2f6" fg={MUTE}>{counts.off} not configured</Chip> : null}</span>}
       </div>
 
-      {unreachable && (
+      {unreachable && mountError && (
+        <div data-not-mounted style={{ ...panel, marginTop: 12, borderLeft: `4px solid ${RED}` }}>
+          <b style={{ color: RED }}>The CP 360 API is up, but Integration 360 did not start inside it</b>
+          <div style={{ marginTop: 6, color: th.sub }}>The API answered <code style={{ fontFamily: MONO }}>{I360_API_BASE}/integration360/health</code> with the reason: <code style={{ fontFamily: MONO, color: RED }}>{mountError}</code></div>
+          <ol style={{ margin: "8px 0 0 18px", color: th.sub, lineHeight: 1.6 }}>
+            <li>A missing module means the API's Python environment lacks a dependency the package needs: in the api folder run <code style={{ fontFamily: MONO }}>pip install -r requirements.txt</code> (sqlalchemy, httpx, PyYAML, sqlglot, psycopg) and restart the API.</li>
+            <li>Then check the API log for "Integration 360 attached" and reload this page.</li>
+          </ol>
+        </div>)}
+      {unreachable && !mountError && (
         <div data-unreachable style={{ ...panel, marginTop: 12, borderLeft: `4px solid ${RED}` }}>
           <b style={{ color: RED }}>The Integration 360 service is not reachable</b>
           <div style={{ marginTop: 6, color: th.sub }}>This page and the Run console read the service at <code style={{ fontFamily: MONO }}>{I360_API_BASE}/integration360</code>. Nothing answered there.</div>

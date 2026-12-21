@@ -71,5 +71,13 @@ ev = {"kind": "task", "dag_id": "swp_positions_processing", "run_id": "r1", "tas
 ing = c.post("/integration360/ingest/airflow", json=ev)
 ok(ing.status_code in (202, 200), "the service's ingest route answers", ing.text[:200])
 
+# when the package cannot import, the fallback answers the two routes the UI asks first with the reason
+from fastapi import APIRouter  # noqa: E402
+fr = APIRouter(); R._install_fallback(fr, "ModuleNotFoundError: No module named 'sqlalchemy'")
+fapp = FastAPI(); fapp.include_router(fr); fc = TestClient(fapp)
+fh = fc.get("/integration360/health")
+ok(fh.status_code == 503 and fh.json()["mounted"] is False and "sqlalchemy" in fh.json()["error"] and "pip install" in fh.json()["fix"], "an unmounted package answers health with the reason and the fix")
+ok(fc.get("/integration360/admin/config").status_code == 503, "and admin/config the same")
+
 print(f"\n{'all embedded assertions pass' if not failed else str(failed) + ' assertion(s) failed'}")
 sys.exit(1 if failed else 0)

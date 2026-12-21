@@ -52,12 +52,29 @@ def _mount() -> None:
     router.include_router(hec)
 
 
+def _install_fallback(r: APIRouter, error: str) -> None:
+    """When the package cannot be imported (a dependency missing from the API's environment, usually), answer the two routes
+    the UI asks first with the reason, so the Admin page says what to install instead of "not reachable"."""
+    from fastapi.responses import JSONResponse
+    body = {"ok": False, "mounted": False, "error": error,
+            "fix": "install the API's dependencies (pip install -r api/requirements.txt: sqlalchemy, httpx, PyYAML, sqlglot, psycopg) and restart the API"}
+
+    @r.get("/integration360/health")
+    def health_not_mounted():
+        return JSONResponse(body, status_code=503)
+
+    @r.get("/integration360/admin/config")
+    def admin_not_mounted():
+        return JSONResponse(body, status_code=503)
+
+
 try:
     _defaults()
     _mount()
 except Exception as e:  # noqa: BLE001
     _state["error"] = f"{type(e).__name__}: {e}"
     log.warning("Integration 360 routers not mounted: %s", _state["error"])
+    _install_fallback(router, _state["error"])
 
 
 def attach(app, start_scheduler: bool | None = None) -> dict:
