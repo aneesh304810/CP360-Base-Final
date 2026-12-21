@@ -65,8 +65,8 @@ export default function Integration360Console({ t, initial }) {
       {p && q.d && <><span style={{ color: "#9aa7b2" }}>{"›"}</span><span style={{ fontWeight: 700, fontFamily: MONO }}>{q.d}</span></>}
     </div>);
 
-  if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} />;
-  if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} />;
+  if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} filesInit={initial?.files || null} />;
+  if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} />;
   return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} />;
 }
 
@@ -235,6 +235,64 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
 }
 
 /* ------------------------------------------------------------------ level 2: pipeline */
+/** The files for a pipeline and date: the reconciliation rows (promised, loaded, staged, held, passed, merged, landed) and the
+ * exceptions (quarantined or failed files with their code and detail, held rows with their reasons). Read live from the control
+ * schema through the service, so they show whether or not the date was collected. null until they answer. */
+function useFiles(p, date, filesInit, want) {
+  const key = `${p.dag_id}:${date}`;
+  const [files, setFiles] = useState(filesInit ? filesInit[key] || null : null);
+  useEffect(() => {
+    if (!want || !p.dag_id || !date || files || filesInit) return;
+    Promise.all([integration360Api.recon(date, p.dag_id).catch(() => ({ rows: [] })), integration360Api.exceptions(date).catch(() => ({ exceptions: [] }))])
+      .then(([r, e]) => setFiles({ business_date: date, rows: r.rows || [], exceptions: (e.exceptions || []).filter((x) => !x.dag_id || x.dag_id === p.dag_id), available: true }))
+      .catch(() => setFiles({ business_date: date, rows: [], exceptions: [], available: false }));
+  }, [want, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return files;
+}
+
+/** What the files did for a date: one row per interface with the counts along the pipeline, and under it every exception with its code, detail, meaning and what to do. */
+function FilesPanel({ th, files, date, title }) {
+  const n = (v) => (v == null || v === "" ? "" : Number(v).toLocaleString());
+  const rows = (files && files.rows) || [], exc = (files && files.exceptions) || [];
+  const bad = rows.filter((r) => r.ok === false).length;
+  const tone = (st) => (/QUARANTINED|FAILED/.test(String(st || "")) ? RED : /ARCHIVED|ACCEPTED|HELD/.test(String(st || "")) ? (st === "HELD" ? "#b8800f" : TEAL) : th.sub);
+  return (
+    <div data-files-panel={files ? (bad || exc.length ? "exceptions" : "clean") : "loading"} style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", fontSize: 11.5, color: th.sub }}>
+        <b style={{ fontSize: 12.5, color: th.text }}>{title || "Files and exceptions"}</b>
+        <span>business date <b style={{ fontFamily: MONO, color: th.text }}>{date}</b> · from the file registry, the staging DQ flags, stage 2 and the marts, read now</span>
+        {files && rows.length > 0 && <span style={{ marginLeft: "auto" }}>{rows.length} interfaces · <b style={{ color: bad ? RED : TEAL }}>{bad ? `${bad} with a gap` : "all reconciled"}</b>{exc.length ? <> · <b style={{ color: RED }}>{exc.length} exception{exc.length > 1 ? "s" : ""}</b></> : null}</span>}
+      </div>
+      {!files && <div style={{ fontSize: 11.5, color: th.sub, marginTop: 6 }}>reading the registry…</div>}
+      {files && files.available === false && <div style={{ fontSize: 11.5, color: th.sub, marginTop: 6 }}>the service did not answer; connect the control schema in Integration 360 - Admin</div>}
+      {files && files.available !== false && rows.length === 0 && <div style={{ fontSize: 11.5, color: th.sub, marginTop: 6 }}>no file registry row for this pipeline's interfaces on this date: the files have not arrived, or the control connection is not configured</div>}
+      {rows.length > 0 && (
+        <table data-recon-rows style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, marginTop: 8 }}>
+          <thead><tr style={{ color: th.sub, textAlign: "left" }}>{["Interface", "Status", "Promised", "Loaded", "Staged", "Held", "Passed", "Merged", "Landed", "Gap"].map((h) => <th key={h} style={{ fontWeight: 700, padding: "4px 8px", borderBottom: `1px solid ${th.border}` }}>{h}</th>)}</tr></thead>
+          <tbody>{rows.map((r, i) => <tr key={i} data-recon={r.interface}>
+            <td style={{ padding: "4px 8px", fontFamily: MONO, color: th.text }}>{r.interface}</td>
+            <td style={{ padding: "4px 8px", fontWeight: 700, color: tone(r.status) }}>{r.status || ""}</td>
+            {["promised", "loaded", "staged", "held", "passed", "merged", "landed"].map((k) => <td key={k} style={{ padding: "4px 8px", fontFamily: MONO, color: k === "held" && r.held ? RED : th.text }}>{n(r[k])}</td>)}
+            <td style={{ padding: "4px 8px", fontFamily: MONO, color: r.load_gap ? RED : th.sub }}>{n(r.load_gap)}</td>
+          </tr>)}</tbody>
+        </table>)}
+      {exc.length > 0 && (
+        <table data-exceptions style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, marginTop: 10 }}>
+          <thead><tr style={{ color: th.sub, textAlign: "left" }}>{["Class", "Where", "Status", "Code", "Rows", "Detail", "Meaning", "What to do"].map((h) => <th key={h} style={{ fontWeight: 700, padding: "4px 8px", borderBottom: `1px solid ${th.border}` }}>{h}</th>)}</tr></thead>
+          <tbody>{exc.map((e, i) => <tr key={i} data-exception={e.code || ""}>
+            <td style={{ padding: "4px 8px" }}><Chip bg={e.cls === "reject" || e.cls === "technical" ? "#fae0e2" : "#fdf1d8"} fg={e.cls === "reject" || e.cls === "technical" ? RED : "#b8800f"}>{e.cls}</Chip></td>
+            <td style={{ padding: "4px 8px", fontFamily: MONO, color: th.text }}>{e.what}</td>
+            <td style={{ padding: "4px 8px", fontWeight: 700, color: tone(e.status) }}>{e.status}</td>
+            <td style={{ padding: "4px 8px", fontFamily: MONO, color: RED }}>{e.code || ""}</td>
+            <td style={{ padding: "4px 8px", fontFamily: MONO }}>{n(e.count)}</td>
+            <td style={{ padding: "4px 8px", color: th.text }}>{e.detail || ""}</td>
+            <td style={{ padding: "4px 8px", color: th.sub }}>{e.meaning || ""}</td>
+            <td style={{ padding: "4px 8px", color: th.text }}>{e.fix || ""}</td>
+          </tr>)}</tbody>
+        </table>)}
+    </div>);
+}
+
 /** The deployed DAG from Integration 360 for a pipeline and business date; null until it answers, {available:false} when Airflow is not connected. */
 function useLiveDag(p, date, dagInit, want) {
   const [dag, setDag] = useState(dagInit && p.dag_id ? dagInit[p.dag_id] || null : null);
@@ -245,9 +303,11 @@ function useLiveDag(p, date, dagInit, want) {
   return dag;
 }
 
-function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit, dagInit }) {
+function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit, dagInit, filesInit }) {
   const view = useMemo(() => pipelineView(p), [p]);
   const dag = useLiveDag(p, null, dagInit, tab === "about");
+  const filesDate = allDates[allDates.length - 1];
+  const files = useFiles(p, filesDate, filesInit, tab === "files" && p.channel === "file");
   // the live column lineage from Integration 360: the manifest's edges with the day's held rows, failing tests, file state and drift on the columns
   const [lineage, setLineage] = useState(lineageInit && p.dag_id ? lineageInit[p.dag_id] || null : null);
   useEffect(() => {
@@ -288,9 +348,10 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
 
       <div style={{ display: "flex", borderBottom: `1px solid ${th.border}`, marginTop: 12 }}>
         <button type="button" onClick={() => latest && go({ d: latest.business_date })} style={{ font: "inherit", fontSize: 12.5, fontWeight: 600, padding: "9px 16px", border: 0, background: "none", color: th.sub, borderBottom: "2px solid transparent", cursor: "pointer" }}>Latest run</button>
-        {tabBtn("history", "History")}{tabBtn("lineage", "Lineage")}{tabBtn("about", "About")}
+        {tabBtn("history", "History")}{p.channel === "file" && tabBtn("files", "Files")}{tabBtn("lineage", "Lineage")}{tabBtn("about", "About")}
       </div>
 
+      {tab === "files" && <FilesPanel th={th} files={files} date={filesDate} title={`${p.name}: the files on the latest business date`} />}
       {tab === "history" && (
         <div data-history style={{ background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden", marginTop: 10 }}>
           <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "9px 14px", borderBottom: `1px solid ${th.border}`, flexWrap: "wrap" }}>
@@ -397,8 +458,9 @@ function LiveReadPanel({ th, p, date, read }) {
 }
 
 /* ------------------------------------------------------------------ level 3: run */
-function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings, go, crumbs, dagInit, collection, liveInit }) {
+function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings, go, crumbs, dagInit, collection, liveInit, filesInit }) {
   const view = useMemo(() => pipelineView(p), [p]);
+  const files = useFiles(p, date, filesInit, p.channel === "file");
   const rows = hist[p.id] || [];
   const r = rows.find((x) => x.business_date === date) || null;
   const L = live && live.dags && p.dag_id ? live.dags[p.dag_id] : null;
@@ -447,6 +509,7 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
       </div>
       {notCollected && <LiveReadPanel th={th} p={p} date={date} read={liveRead} />}
       {dag && dag.available && <div data-run-dag style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}><LiveDag t={th} dag={dag} title="What ran, task by task" compact /></div>}
+      {p.channel === "file" && <FilesPanel th={th} files={files} date={date} />}
       <RunDetail t={t} p={p} view={view} S={S} cases={cases} onPickCase={setScen} L={liveForDate} folded />
       <div data-notes style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${th.border}` }}><b style={{ fontSize: 12.5, color: th.text }}>Notes on this run</b><span style={{ fontSize: 11, color: th.sub }}>kept with the run; shown in History</span></div>

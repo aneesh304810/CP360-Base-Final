@@ -130,6 +130,21 @@ ok(/data-live-tasks/.test(runLive) && /process_file\[0\]/.test(runLive) && /data
   "the live panel shows the Airflow tasks, the registry rows with counts and codes, the date control, and that nothing is stored");
 const runColOk = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", d: "2026-11-27" }, collection: okCol }} />);
 ok(!/data-live-read/.test(runColOk) && !/not collected into the store/.test(runColOk), "with the collection healthy the run page does not read live");
+// the files on a date: reconciliation rows and the registry's exceptions, read live, on the run page and the pipeline's Files tab
+const filesFix = { "swp_cash_processing:2026-11-27": { business_date: "2026-11-27", available: true,
+  rows: [{ interface: "RECCASHACTIVITIES", status: "QUARANTINED", promised: 15204, loaded: 0, staged: null, held: null, passed: null, merged: null, landed: null, load_gap: 15204, ok: false },
+         { interface: "FEECOMPUTATION", status: "ARCHIVED", promised: 812, loaded: 812, staged: 812, held: 3, passed: 809, merged: 809, landed: 809, load_gap: 0, ok: true }],
+  exceptions: [{ kind: "file", cls: "reject", dag_id: "swp_cash_processing", what: "RECCASHACTIVITIES", status: "QUARANTINED", code: "TRAILER_COUNT_MISMATCH", detail: "Trailer count mismatch. File row count=15204, Trailer row count=15210", count: null, meaning: "the file promised more rows than it carried", fix: "ask the sender for a complete file; reprocess from landing" },
+               { kind: "held_rows", cls: "hold", dag_id: "swp_cash_processing", what: "stg_fee_computation", status: "HELD", code: "MISSING_FEE_TYPE", detail: null, count: 3, meaning: "a required field is empty", fix: "correct at source; the rows stay held until the next delivery" }] } };
+const runFiles = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", d: "2026-11-27" }, files: filesFix }} />);
+ok(/data-files-panel="exceptions"/.test(runFiles) && /data-recon="RECCASHACTIVITIES"/.test(runFiles) && /15,204/.test(runFiles) && /1 with a gap/.test(runFiles) && /2 exceptions/.test(runFiles),
+  "the run page reconciles each interface and counts the gaps and exceptions", runFiles.slice(0, 300));
+ok(/data-exception="TRAILER_COUNT_MISMATCH"/.test(runFiles) && /File row count=15204, Trailer row count=15210/.test(runFiles) && /ask the sender for a complete file/.test(runFiles) && /data-exception="MISSING_FEE_TYPE"/.test(runFiles) && /stg_fee_computation/.test(runFiles),
+  "each exception shows its code, the registry's detail, the meaning and what to do; held rows show their reason", runFiles.slice(0, 300));
+const pipeFiles = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "files" }, files: filesFix }} />);
+ok(/data-files-panel/.test(pipeFiles) && /the files on the latest business date/.test(pipeFiles) && /data-recon="FEECOMPUTATION"/.test(pipeFiles), "the pipeline page has a Files tab for the latest date");
+const evFiles = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-30T12:00:00Z", query: { p: "evt-txn", tab: "history" } }} />);
+ok(!/>Files</.test(evFiles), "an event pipeline has no Files tab");
 const linNone = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: { available: false } } }} />);
 ok(/No dbt manifest read by Integration 360 yet/.test(linNone) && /RAW_REC_CASH_ACTIVITIES/.test(linNone), "without a manifest the designed wiring stays, with a note");
 

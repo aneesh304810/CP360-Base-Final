@@ -30,6 +30,8 @@ export const integration360Api = {
   badrows: (stg, raw, business_date, cols = []) => _call(`/integration360/badrows?stg=${encodeURIComponent(stg)}&raw=${encodeURIComponent(raw)}&business_date=${business_date}&cols=${encodeURIComponent(cols.join(","))}`),
   note: (n) => _call("/integration360/note", { method: "POST", body: n }),
   lineage: (dag, q = {}) => _call(`/integration360/lineage/${encodeURIComponent(dag)}${q.business_date ? `?date=${q.business_date}` : ""}`),
+  exceptions: (business_date) => _call(`/integration360/exceptions?date=${business_date}`),
+  recon: (business_date, dag) => _call(`/integration360/recon?date=${business_date}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}`),
   collection: (limit = 10) => _call(`/integration360/collection?limit=${limit}`),
   live: (dag, business_date) => _call(`/integration360/live/${encodeURIComponent(dag)}?date=${business_date}`),
   dag: (dag, q = {}) => _call(`/integration360/dag/${encodeURIComponent(dag)}${q.business_date ? `?date=${q.business_date}` : ""}`),
