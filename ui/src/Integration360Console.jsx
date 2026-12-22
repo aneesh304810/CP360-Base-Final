@@ -7,6 +7,7 @@ import { FlowStrip, DagStrip } from "./HubBusiness.jsx";
 import LiveDag, { derivationOf } from "./LiveDag.jsx";
 import Integration360Files from "./Integration360Files.jsx";
 import Integration360Reconcile from "./Integration360Reconcile.jsx";
+import Integration360TimeTravel from "./Integration360TimeTravel.jsx";
 import { businessDates, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur, fmtDay, fmtMonth } from "./integration360History.js";
 
 // Integration 360 console: three levels with an address each.
@@ -68,7 +69,7 @@ export default function Integration360Console({ t, initial }) {
     </div>);
 
   if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} filesInit={initial?.files || null} correctionsInit={initial?.corrections || null} />;
-  if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} />;
+  if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} timelineInit={initial?.timeline || null} q={q} />;
   return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} reconcileInit={initial?.reconcile} reconInit={initial?.recon} rulesInit={initial?.rules} />;
 }
 
@@ -374,8 +375,22 @@ function useLiveDag(p, date, dagInit, want) {
   return dag;
 }
 
-function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit, dagInit, filesInit }) {
+/** Time travel on a pipeline and date: the timeline from Integration 360, re-read when the moment or the comparison changes. */
+function useTimeline(p, date, asOf, compare, timelineInit, want) {
+  const key = `${p.dag_id}:${date}:${asOf || ""}:${compare || ""}`;
+  const [tl, setTl] = useState(timelineInit ? timelineInit[`${p.dag_id}:${date}`] || null : null);
+  useEffect(() => {
+    if (!want || !p.dag_id || !date || timelineInit) return;
+    setTl(null);
+    integration360Api.timeline(p.dag_id, date, { as_of: asOf, compare }).then(setTl).catch((e) => setTl({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+  }, [want, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return tl;
+}
+
+function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit, dagInit, filesInit, timelineInit, q }) {
   const view = useMemo(() => pipelineView(p), [p]);
+  const ttDate = (q && q.td && allDates.includes(q.td)) ? q.td : allDates[allDates.length - 1];
+  const timelineData = useTimeline(p, ttDate, q && q.as_of, q && q.cmp, timelineInit, tab === "time");
   const dag = useLiveDag(p, null, dagInit, tab === "about");
   const filesDate = allDates[allDates.length - 1];
   const files = useFiles(p, filesDate, filesInit, tab === "files" && p.channel === "file");
@@ -419,10 +434,20 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
 
       <div style={{ display: "flex", borderBottom: `1px solid ${th.border}`, marginTop: 12 }}>
         <button type="button" onClick={() => latest && go({ d: latest.business_date })} style={{ font: "inherit", fontSize: 12.5, fontWeight: 600, padding: "9px 16px", border: 0, background: "none", color: th.sub, borderBottom: "2px solid transparent", cursor: "pointer" }}>Latest run</button>
-        {tabBtn("history", "History")}{p.channel === "file" && tabBtn("files", "Files")}{tabBtn("lineage", "Lineage")}{tabBtn("about", "About")}
+        {tabBtn("history", "History")}{p.channel === "file" && tabBtn("files", "Files")}{tabBtn("lineage", "Lineage")}{tabBtn("time", "Time travel")}{tabBtn("about", "About")}
       </div>
 
       {tab === "files" && <FilesPanel th={th} files={files} date={filesDate} title={`${p.name}: the files on the latest business date`} />}
+      {tab === "time" && (
+        <div data-time-tab>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10, fontSize: 11.5, color: th.sub }}>
+            <span>Business date</span>
+            <select value={ttDate} onChange={(e) => go({ td: e.target.value, as_of: null, cmp: null })} aria-label="business date" style={{ font: "inherit", fontSize: 11.5, padding: "3px 6px", border: `1px solid ${th.border}`, borderRadius: 6, background: th.panel, color: th.text, fontFamily: MONO }}>
+              {allDates.slice().reverse().map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </div>
+          <Integration360TimeTravel t={th} p={p} date={ttDate} timeline={timelineData} asOf={q && q.as_of} onAsOf={(m) => go({ as_of: m })} compare={q && q.cmp} onCompare={(m) => go({ cmp: m })} />
+        </div>)}
       {tab === "history" && (
         <div data-history style={{ background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden", marginTop: 10 }}>
           <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "9px 14px", borderBottom: `1px solid ${th.border}`, flexWrap: "wrap" }}>
