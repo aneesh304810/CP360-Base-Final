@@ -304,14 +304,14 @@ function useFiles(p, date, filesInit, want) {
 function FilesPanel({ th, files, date, title }) {
   const n = (v) => (v == null || v === "" ? "" : Number(v).toLocaleString());
   const rows = (files && files.rows) || [], exc = (files && files.exceptions) || [];
-  const bad = rows.filter((r) => r.ok === false).length;
-  const tone = (st) => (/QUARANTINED|FAILED/.test(String(st || "")) ? RED : /ARCHIVED|ACCEPTED|HELD/.test(String(st || "")) ? (st === "HELD" ? "#b8800f" : TEAL) : th.sub);
+  const bad = rows.filter((r) => r.ok === false).length, waiting = rows.filter((r) => /NOT ARRIVED/.test(String(r.status || ""))).length;
+  const tone = (st) => (/QUARANTINED|FAILED/.test(String(st || "")) ? RED : /NOT ARRIVED/.test(String(st || "")) ? "#b8800f" : /ARCHIVED|ACCEPTED|HELD/.test(String(st || "")) ? (st === "HELD" ? "#b8800f" : TEAL) : th.sub);
   return (
     <div data-files-panel={files ? (bad || exc.length ? "exceptions" : "clean") : "loading"} style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}>
       <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", fontSize: 11.5, color: th.sub }}>
         <b style={{ fontSize: 12.5, color: th.text }}>{title || "Files and exceptions"}</b>
         <span>business date <b style={{ fontFamily: MONO, color: th.text }}>{date}</b> · from the file registry, the staging DQ flags, stage 2 and the marts, read now</span>
-        {files && rows.length > 0 && <span style={{ marginLeft: "auto" }}>{rows.length} interfaces · <b style={{ color: bad ? RED : TEAL }}>{bad ? `${bad} with a gap` : "all reconciled"}</b>{exc.length ? <> · <b style={{ color: RED }}>{exc.length} exception{exc.length > 1 ? "s" : ""}</b></> : null}</span>}
+        {files && rows.length > 0 && <span style={{ marginLeft: "auto" }}>{rows.length} interfaces · <b style={{ color: bad ? RED : waiting ? "#b8800f" : TEAL }}>{bad ? `${bad} with a gap` : waiting ? `${waiting} not arrived yet` : "all reconciled"}</b>{exc.length ? <> · <b style={{ color: RED }}>{exc.length} exception{exc.length > 1 ? "s" : ""}</b></> : null}</span>}
       </div>
       {!files && <div style={{ fontSize: 11.5, color: th.sub, marginTop: 6 }}>reading the registry…</div>}
       {files && files.available === false && <div style={{ fontSize: 11.5, color: th.sub, marginTop: 6 }}>the service did not answer; connect the control schema in Integration 360 - Admin</div>}
