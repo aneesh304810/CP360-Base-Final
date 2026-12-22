@@ -69,7 +69,7 @@ export default function Integration360Console({ t, initial }) {
 
   if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} filesInit={initial?.files || null} correctionsInit={initial?.corrections || null} />;
   if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} />;
-  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} reconcileInit={initial?.reconcile} reconInit={initial?.recon} />;
+  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} reconcileInit={initial?.reconcile} reconInit={initial?.recon} rulesInit={initial?.rules} />;
 }
 
 /** The warning above the dashboard while no pipeline reports: which sources the service has, which it lacks, and where to connect them. */
@@ -119,7 +119,7 @@ export function CollectionBanner({ th, collection }) {
 }
 
 /* ------------------------------------------------------------------ level 1: dashboard */
-function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health, collection, go, crumbs, filesInit, reconcileInit, reconInit }) {
+function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health, collection, go, crumbs, filesInit, reconcileInit, reconInit, rulesInit }) {
   const [text, setText] = useState(q.q || "");
   // the File ingestion view: the registry over a window, read live through the service
   const view = q.view === "files" ? "files" : q.view === "reconcile" ? "reconcile" : "pipelines";
@@ -127,6 +127,12 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
   const rdays = Number(q.rdays) || 31;
   const [correctionsAll, setCorrectionsAll] = useState(reconcileInit === undefined ? null : reconcileInit);
   const [reconAll, setReconAll] = useState(reconInit === undefined ? null : reconInit);
+  const [rulesAll, setRulesAll] = useState(rulesInit === undefined ? null : rulesInit);
+  useEffect(() => {
+    if (view !== "reconcile" || rulesInit !== undefined) return;
+    setRulesAll(null);
+    integration360Api.rules(end).then(setRulesAll).catch((e) => setRulesAll({ pipelines: [], error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+  }, [view, end]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (view !== "reconcile" || reconInit !== undefined) return;
     setReconAll(null);
@@ -191,7 +197,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
       {health !== undefined && <SourcesBanner th={th} health={health} reporting={k.live} />}
       <CollectionBanner th={th} collection={collection} />
       {view === "files" && <Integration360Files t={th} summary={filesSummary} days={fdays} onDays={(d) => go({ fdays: d === 31 ? null : d })} />}
-      {view === "reconcile" && <Integration360Reconcile t={th} corrections={correctionsAll} hist={hist} days={rdays} date={end} recon={reconAll} onDays={(d) => go({ rdays: d === 31 ? null : d })} onOpen={(pid, bd) => go({ view: null, rdays: null, p: pid, d: bd })} />}
+      {view === "reconcile" && <Integration360Reconcile t={th} corrections={correctionsAll} hist={hist} days={rdays} date={end} recon={reconAll} rules={rulesAll} onDays={(d) => go({ rdays: d === 31 ? null : d })} onOpen={(pid, bd) => go({ view: null, rdays: null, p: pid, d: bd })} />}
       {view === "pipelines" && <>
 
       {results && (

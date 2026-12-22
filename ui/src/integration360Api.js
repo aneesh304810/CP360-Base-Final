@@ -33,6 +33,7 @@ export const integration360Api = {
   corrections: (dag, business_date, days = 400) => _call(`/integration360/corrections?days=${days}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}${business_date ? `&date=${business_date}` : ""}`),
   filesSummary: (days = 31, to) => _call(`/integration360/files/summary?days=${days}${to ? `&to=${to}` : ""}`),
   exceptions: (business_date) => _call(`/integration360/exceptions?date=${business_date}`),
+  rules: (business_date, dag) => _call(`/integration360/rules?date=${business_date}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}`),
   recon: (business_date, dag) => _call(`/integration360/recon?date=${business_date}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}`),
   collection: (limit = 10) => _call(`/integration360/collection?limit=${limit}`),
   live: (dag, business_date) => _call(`/integration360/live/${encodeURIComponent(dag)}?date=${business_date}`),

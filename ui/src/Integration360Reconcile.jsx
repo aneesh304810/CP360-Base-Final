@@ -99,7 +99,56 @@ export function ReconciliationForDate({ th, date, recon, hist, pipelines = PIPEL
     </div>);
 }
 
-export default function Integration360Reconcile({ t = {}, corrections, hist, days, onDays, onOpen, date, recon }) {
+const VERDICT = { held: ["held", RED, "#fae0e2"], failing: ["failing", RED, "#fae0e2"], warned: ["warned", "#b8800f", "#fdf1d8"], required: ["required, no test", "#b8800f", "#fdf1d8"], unguarded: ["unguarded", "#5c7c94", "#eef2f6"], proven: ["proven", TEAL, "#e6f4f2"] };
+
+/** The transformation rules reconciled for the date: per pipeline and model, each derived column's rule, what guards it, what it did to the rows. */
+export function TransformationRules({ th, date, rules, onOpen }) {
+  const cell = { padding: "5px 8px", verticalAlign: "top" };
+  const head = (cols) => <thead><tr style={{ color: th.sub, textAlign: "left" }}>{cols.map((h) => <th key={h} style={{ fontWeight: 700, padding: "4px 8px", borderBottom: `1px solid ${th.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>;
+  const pipes = rules && !rules.error ? (rules.pipelines || []) : [];
+  const tot = pipes.reduce((a, p) => { Object.entries(p.summary || {}).forEach(([k, v]) => { a[k] = (a[k] || 0) + v; }); return a; }, {});
+  const worst = (tot.held || 0) + (tot.failing || 0);
+  const chip = (v) => { const x = VERDICT[v] || [v, th.sub, "#eef2f6"]; return <span data-rule-verdict={v} style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 6, background: x[2], color: x[1], whiteSpace: "nowrap" }}>{x[0]}</span>; };
+  return (
+    <div data-reconcile-rules={pipes.length} style={{ marginTop: 12, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${worst ? RED : (tot.rules ? TEAL : th.border)}`, borderRadius: 10, padding: "10px 14px 12px" }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}>
+        <b style={{ fontSize: 12.5, color: th.text }}>Transformation rules for {date}</b>
+        <span style={{ fontSize: 11, color: th.sub }}>every column a model derives, the rule it applies (the column's own expression from the compiled model), the test that guards it and its result, the rows held on it</span>
+        {!rules && <span style={{ fontSize: 11, color: th.sub }}>· reading the manifests and the day's results…</span>}
+        {rules && rules.error && <span style={{ fontSize: 11, color: RED }}>· {rules.error}</span>}
+        {tot.rules > 0 && <span style={{ marginLeft: "auto", fontSize: 11.5, display: "flex", gap: 8 }}>
+          <b style={{ color: th.text }}>{n(tot.rules)} rules</b>{["held", "failing", "warned", "required", "unguarded", "proven"].map((k) => (tot[k] ? <span key={k}>{chip(k)} <b style={{ fontFamily: MONO, color: th.text }}>{n(tot[k])}</b></span> : null))}
+        </span>}
+      </div>
+      {pipes.length === 0 && rules && !rules.error && <div style={{ fontSize: 11.5, color: th.sub }}>no file pipeline with models to reconcile</div>}
+      {pipes.map((p) => (
+        <div key={p.dag_id} data-rules-pipe={p.dag_id} style={{ marginTop: 8, border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
+          <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", padding: "7px 10px", background: "#f6f8fb", fontSize: 11.5 }}>
+            <b role="link" tabIndex={0} onClick={() => onOpen && onOpen(p.pipeline_id, date)} style={{ color: BLUE, cursor: "pointer" }}>{p.name}</b>
+            <span style={{ fontFamily: MONO, color: th.sub }}>{(p.interfaces || []).join(", ")}</span>
+            <span style={{ marginLeft: "auto", fontFamily: MONO, color: th.text }}>{["promised", "loaded", "staged", "held", "passed", "merged", "landed"].map((k, i) => <span key={k}>{i ? " → " : ""}<span style={{ color: th.sub }}>{k} </span>{n(p.flow ? p.flow[k] : null)}</span>)}</span>
+          </div>
+          {!p.available ? <div style={{ padding: "6px 10px", fontSize: 11.5, color: th.sub }}>no dbt manifest read for this pipeline yet{p.reason ? `: ${p.reason}` : ""}</div> : (
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+              {head(["Model", "Column", "Rule", "From", "Guarded by", "Result", "Held", "Verdict"])}
+              <tbody>{p.models.flatMap((m) => m.rules.map((r, i) => (
+                <tr key={`${m.model}:${r.column}`} data-rule={`${m.model}.${r.column}`} style={{ background: r.verdict === "held" || r.verdict === "failing" ? "#fff6f6" : "transparent" }}>
+                  <td style={{ ...cell, fontFamily: MONO, color: i ? th.sub : th.text, fontWeight: i ? 400 : 700 }}>{i ? "" : m.model}{i ? "" : <div style={{ fontSize: 10, fontWeight: 400, color: th.sub }}>{m.stage_word}</div>}</td>
+                  <td style={{ ...cell, fontFamily: MONO, color: th.text }}>{r.column}{r.required ? <span style={{ color: "#b8800f" }}> *</span> : null}</td>
+                  <td style={{ ...cell, fontFamily: MONO, color: th.text, wordBreak: "break-word", maxWidth: 420 }}>{r.rule}</td>
+                  <td style={{ ...cell, fontFamily: MONO, fontSize: 10.5, color: th.sub }}>{(r.from || []).join(", ")}</td>
+                  <td style={{ ...cell, fontFamily: MONO, color: r.test ? th.text : th.sub }}>{r.test ? r.test.name : "nothing"}</td>
+                  <td style={{ ...cell, fontFamily: MONO, color: r.test ? (r.test.status === "pass" ? TEAL : RED) : th.sub }}>{r.test ? `${r.test.status}${r.test.failures != null ? ` (${n(r.test.failures)})` : ""}` : ""}</td>
+                  <td style={{ ...cell, fontFamily: MONO, color: r.held ? RED : th.sub }}>{r.held ? `${n(r.held)}${r.reason ? ` ${r.reason}` : ""}` : ""}</td>
+                  <td style={cell}>{chip(r.verdict)}</td>
+                </tr>)))}</tbody>
+            </table>)}
+        </div>))}
+      {tot.rules > 0 && <div style={{ fontSize: 10.5, color: th.sub, marginTop: 8 }}>* a required column: the staging DQ rule holds the row when it is empty. Proven means a dbt test on the column passed for the date; unguarded means nothing checks the rule's output, which is where to add a test.</div>}
+    </div>);
+}
+
+export default function Integration360Reconcile({ t = {}, corrections, hist, days, onDays, onOpen, date, recon, rules }) {
   const th = { text: t.text || NAVY, sub: t.sub || "#5c7c94", panel: t.panel || "#fff", border: t.border || "#d9dee3" };
   if (!corrections) return <div data-reconcile="loading" style={{ marginTop: 12, color: th.sub, fontSize: 12 }}>Reading the corrections for the window…</div>;
   if (corrections.error) return <div data-reconcile="error" style={{ marginTop: 12, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${RED}`, borderRadius: 10, padding: "10px 14px", fontSize: 12.5 }}><b style={{ color: RED }}>The corrections could not be read.</b> <span style={{ color: th.sub }}>{corrections.error}</span></div>;
@@ -142,6 +191,7 @@ export default function Integration360Reconcile({ t = {}, corrections, hist, day
         {onDays && <span style={{ marginLeft: "auto", display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>{[14, 31, 62, 93].map((d) => <button key={d} type="button" aria-pressed={days === d} onClick={() => onDays(d)} style={{ font: "inherit", fontSize: 11.5, fontWeight: days === d ? 700 : 500, padding: "4px 10px", border: 0, background: days === d ? NAVY : th.panel, color: days === d ? "#fff" : th.text, cursor: "pointer" }}>{d} days</button>)}</span>}
       </div>
       {date && <ReconciliationForDate th={th} date={date} recon={recon} hist={hist} onOpen={onOpen} />}
+      {date && <TransformationRules th={th} date={date} rules={rules} onOpen={onOpen} />}
       <div data-reconcile-tiles style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0,1fr))", gap: 10, marginTop: 10 }}>
         {tile("Corrections", n(rows.length), `${summary.length} pipeline${summary.length === 1 ? "" : "s"}`)}
         {tile("Data corrections", n(data.length), "files re-delivered, reloaded, restated", data.length ? PURPLE : th.text)}

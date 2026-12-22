@@ -194,7 +194,21 @@ const recAll = [
 const reconFix = { business_date: "2026-11-27", rows: [
   { pipeline_id: "file-cash", dag_id: "swp_cash_processing", interface: "RECCASHACTIVITIES", status: "QUARANTINED", promised: 15204, loaded: 0, staged: null, held: null, passed: null, merged: null, landed: null, target_total: null, load_gap: 15204, ok: false },
   { pipeline_id: "file-pos", dag_id: "swp_positions_processing", interface: "EOD_POSITIONS", status: "ARCHIVED", promised: 48210, loaded: 48210, staged: 48210, held: 0, passed: 48210, merged: 48210, landed: 48210, target_total: 1203411, load_gap: 0, ok: true }] };
-const recView = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile" }, history: liveHist, live: { dags: {} }, reconcile: recAll, recon: reconFix }} />);
+const rulesFix = { business_date: "2026-11-27", pipelines: [
+  { pipeline_id: "file-cash", dag_id: "swp_cash_processing", name: "Cash balances", available: true, interfaces: ["RECCASHACTIVITIES"], flow: { promised: 15204, loaded: 15204, staged: 15204, held: 3, passed: 15201, merged: 15201, landed: 15201 },
+    summary: { rules: 3, held: 1, failing: 0, warned: 0, required: 0, unguarded: 1, proven: 1 },
+    models: [{ model: "stg_cash_activity", table: "STG_CASH_ACTIVITY", stage: "STG2", stage_word: "staging and intermediate", counts: {}, rules: [
+      { column: "CURRENCY_CODE", rule: "UPPER(TRIM(CURRENCY_CODE))", transform: "UPPER · TRIM", from: ["RAW_REC_CASH_ACTIVITIES.CURRENCY_CODE"], test: { status: "warn", name: "accepted_values_currency", failures: 3 }, held: 3, reason: "MISSING_CURRENCY_CODE", required: true, verdict: "held" },
+      { column: "CASH_BALANCE_USD", rule: "cash_balance_local * fx_rate", transform: "× rate", from: ["STG_CASH_ACTIVITY.CASH_BALANCE_LOCAL", "STG_FX_RATE.FX_RATE"], test: { status: "pass", name: "not_null_cash_balance_usd", failures: 0 }, held: 0, required: false, verdict: "proven" },
+      { column: "ACCOUNT_DISPLAY_NAME", rule: "copied as is", transform: "", from: ["RAW_REC_CASH_ACTIVITIES.ACCOUNT_DISPLAY_NAME"], test: null, held: 0, required: false, verdict: "unguarded" }] }] },
+  { pipeline_id: "file-fee", dag_id: "swp_fee_accrual", name: "Fee accrual", available: false, reason: "no dbt manifest has been read yet", interfaces: ["FEECOMPUTATION"], flow: { promised: 812, loaded: 812 }, models: [] }] };
+const recView = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile" }, history: liveHist, live: { dags: {} }, reconcile: recAll, recon: reconFix, rules: rulesFix }} />);
+ok(/data-reconcile-rules="2"/.test(recView) && /Transformation rules for 2026-11-27/.test(recView) && /3 rules/.test(recView) && /data-rules-pipe="swp_cash_processing"/.test(recView) && /promised <\/span>15,204/.test(recView),
+  "the Reconcile view reconciles the transformation rules for the date, per pipeline, with the rows through the stages", recView.slice(0, 300));
+ok(/data-rule="stg_cash_activity.CURRENCY_CODE"/.test(recView) && /UPPER\(TRIM\(CURRENCY_CODE\)\)/.test(recView) && /data-rule-verdict="held"/.test(recView) && /3 MISSING_CURRENCY_CODE/.test(recView) && /accepted_values_currency/.test(recView) && /warn \(3\)/.test(recView),
+  "a held column shows its rule, its source, the test that guards it, the test's result and the held rows with the reason");
+ok(/cash_balance_local \* fx_rate/.test(recView) && /data-rule-verdict="proven"/.test(recView) && /not_null_cash_balance_usd/.test(recView) && /data-rule-verdict="unguarded"/.test(recView) && /nothing<\/td>/.test(recView) && /no dbt manifest read for this pipeline yet/.test(recView),
+  "a tested rule is proven, an untested one is unguarded, and a pipeline without a manifest says so");
 ok(/data-reconcile-date="2026-11-27"/.test(recView) && /data-reconcile-counts/.test(recView) && /data-recon-interface="RECCASHACTIVITIES"/.test(recView) && /data-recon-interface="EOD_POSITIONS"/.test(recView) && /1,203,411/.test(recView) && /1 with a gap/.test(recView),
   "the Reconcile view opens with the whole reconciliation for the date: every pipeline's interfaces, the counts through the stages, the gaps", recView.slice(0, 300));
 ok(/data-reconcile-correctness/.test(recView) && /data-correctness="swp_cash_processing"/.test(recView) && /Complete<\/th>/.test(recView) && /On time<\/th>/.test(recView) && /Correct<\/th>/.test(recView),
