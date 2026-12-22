@@ -9,7 +9,7 @@ const MONO = "ui-monospace, Menlo, monospace";
 const TEAL = "#0e8f7e", RED = "#cc3344", AMBER = "#e0a13d", NAVY = "#10193b", BLUE = "#1168bd", PURPLE = "#5b3fa6";
 const n = (v) => (v == null || v === "" ? "" : Number(v).toLocaleString());
 const when = (v) => String(v || "").replace("T", " ").slice(0, 16);
-const KIND = { verdict: ["verdict", NAVY], counts: ["counts", BLUE], correction: ["correction", PURPLE], run: ["run", "#b8800f"], note: ["note", "#5c7c94"] };
+const KIND = { verdict: ["verdict", NAVY], counts: ["counts", BLUE], correction: ["correction", PURPLE], run: ["run", "#b8800f"], note: ["note", "#5c7c94"], file: ["file", TEAL] };
 const TONE = { green: TEAL, amber: "#b8800f", red: RED, none: "#5c7c94" };
 
 export function stateSummary(st) {
@@ -20,8 +20,8 @@ export function stateSummary(st) {
 
 /** The moments numbered as versions of the date: version 0 is the first thing Integration 360 saw, every later moment is one more. */
 export function versionsOf(events) {
-  return (events || []).map((e, i) => ({ version: i, timestamp: e.at, operation: e.kind === "verdict" ? "JUDGE" : e.kind === "counts" ? "RECONCILE" : e.kind === "correction" ? `CORRECT ${String(e.subkind || "").toUpperCase()}` : e.kind === "run" ? "RUN" : "NOTE",
-    parameters: e.kind === "counts" ? { interface: e.interface } : e.kind === "correction" ? { file: e.file_name || "" } : e.kind === "run" ? { run: e.run_key ? String(e.run_key).split(":").slice(1).join(":") : "" } : e.kind === "verdict" ? { status: e.status } : {},
+  return (events || []).map((e, i) => ({ version: i, timestamp: e.at, operation: e.kind === "verdict" ? "JUDGE" : e.kind === "counts" ? "RECONCILE" : e.kind === "correction" ? `CORRECT ${String(e.subkind || "").toUpperCase()}` : e.kind === "run" ? "RUN" : e.kind === "file" ? `FILE ${e.status || ""}`.trim() : "NOTE",
+    parameters: e.kind === "counts" || e.kind === "file" ? { interface: e.interface } : e.kind === "correction" ? { file: e.file_name || "" } : e.kind === "run" ? { run: e.run_key ? String(e.run_key).split(":").slice(1).join(":") : "" } : e.kind === "verdict" ? { status: e.status } : {},
     metrics: e.kind === "counts" ? { promised: e.detail.promised, loaded: e.detail.loaded, held: e.detail.held, passed: e.detail.passed, merged: e.detail.merged, landed: e.detail.landed }
       : e.kind === "verdict" ? { held_rows: e.detail.held_rows, failing_checks: e.detail.failing_checks } : e.kind === "correction" ? { rows: e.detail && e.detail.after_rows } : {},
     event: e }));
