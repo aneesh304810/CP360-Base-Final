@@ -9,6 +9,7 @@ import Integration360Files from "./Integration360Files.jsx";
 import Integration360Reconcile from "./Integration360Reconcile.jsx";
 import Integration360TimeTravel from "./Integration360TimeTravel.jsx";
 import Integration360TimeTravelAll from "./Integration360TimeTravelAll.jsx";
+import Integration360Models from "./Integration360Models.jsx";
 import { businessDates, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur, fmtDay, fmtMonth } from "./integration360History.js";
 
 // Integration 360 console: three levels with an address each.
@@ -71,7 +72,7 @@ export default function Integration360Console({ t, initial }) {
     </div>);
 
   if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} filesInit={initial?.files || null} correctionsInit={initial?.corrections || null} />;
-  if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} timelineInit={initial?.timeline || null} q={q} />;
+  if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} timelineInit={initial?.timeline || null} modelsInit={initial?.models || null} modelInit={initial?.model || null} q={q} />;
   return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} reconcileInit={initial?.reconcile} reconInit={initial?.recon} rulesInit={initial?.rules} timelinesInit={initial?.timelines} />;
 }
 
@@ -397,7 +398,22 @@ function useTimeline(p, date, asOf, compare, timelineInit, want) {
   return tl;
 }
 
-function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit, dagInit, filesInit, timelineInit, q }) {
+function useModels(p, tab, date, modelsInit, modelInit, name) {
+  const [models, setModels] = useState(modelsInit && p.dag_id ? modelsInit[p.dag_id] || null : null);
+  const [model, setModel] = useState(modelInit && name ? modelInit[`${p.dag_id}:${name}`] || null : null);
+  useEffect(() => {
+    if (tab !== "models" || !p.dag_id || models || modelsInit) return;
+    integration360Api.models(p.dag_id, date ? { business_date: date } : {}).then(setModels).catch((e) => setModels({ available: false, reason: String(e && e.message || e), models: [], layers: [] }));
+  }, [tab, p.dag_id, date]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (tab !== "models" || !p.dag_id || !name || modelInit) { if (!name) setModel(null); return; }
+    setModel(null);
+    integration360Api.model(p.dag_id, name, date ? { business_date: date } : {}).then(setModel).catch((e) => setModel({ error: String(e && e.message || e), columns: [] }));
+  }, [tab, p.dag_id, name, date]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { models, model: name ? model : null };
+}
+
+function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit, dagInit, filesInit, timelineInit, modelsInit, modelInit, q }) {
   const view = useMemo(() => pipelineView(p), [p]);
   const ttDate = (q && q.td && allDates.includes(q.td)) ? q.td : allDates[allDates.length - 1];
   const timelineData = useTimeline(p, ttDate, q && q.as_of, q && q.cmp, timelineInit, tab === "time");
@@ -405,6 +421,7 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
   const filesDate = allDates[allDates.length - 1];
   const files = useFiles(p, filesDate, filesInit, tab === "files" && p.channel === "file");
   // the live column lineage from Integration 360: the manifest's edges with the day's held rows, failing tests, file state and drift on the columns
+  const modelsData = useModels(p, tab, hist[p.id] && hist[p.id].length ? hist[p.id][hist[p.id].length - 1].business_date : null, modelsInit, modelInit, q && q.m);
   const [lineage, setLineage] = useState(lineageInit && p.dag_id ? lineageInit[p.dag_id] || null : null);
   useEffect(() => {
     if (tab !== "lineage" || !p.dag_id || lineage || lineageInit) return;
@@ -444,8 +461,10 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
 
       <div style={{ display: "flex", borderBottom: `1px solid ${th.border}`, marginTop: 12 }}>
         <button type="button" onClick={() => latest && go({ d: latest.business_date })} style={{ font: "inherit", fontSize: 12.5, fontWeight: 600, padding: "9px 16px", border: 0, background: "none", color: th.sub, borderBottom: "2px solid transparent", cursor: "pointer" }}>Latest run</button>
-        {tabBtn("history", "History")}{p.channel === "file" && tabBtn("files", "Files")}{tabBtn("lineage", "Lineage")}{tabBtn("time", "Time travel")}{tabBtn("about", "About")}
+        {tabBtn("history", "History")}{p.channel === "file" && tabBtn("files", "Files")}{tabBtn("models", "Models")}{tabBtn("lineage", "Lineage")}{tabBtn("time", "Time travel")}{tabBtn("about", "About")}
       </div>
+
+      {tab === "models" && <Integration360Models t={th} models={modelsData.models} model={modelsData.model} onOpen={(name) => go({ m: name })} onBack={() => go({ m: null })} onColumn={() => go({ tab: "lineage" })} />}
 
       {tab === "files" && <FilesPanel th={th} files={files} date={filesDate} title={`${p.name}: the files on the latest business date`} />}
       {tab === "time" && (

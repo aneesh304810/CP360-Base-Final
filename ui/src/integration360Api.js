@@ -29,6 +29,8 @@ export const integration360Api = {
   findings: (dag, q = {}) => _call(`/integration360/findings/${encodeURIComponent(dag)}${q.business_date ? `?business_date=${q.business_date}` : ""}`),
   badrows: (stg, raw, business_date, cols = []) => _call(`/integration360/badrows?stg=${encodeURIComponent(stg)}&raw=${encodeURIComponent(raw)}&business_date=${business_date}&cols=${encodeURIComponent(cols.join(","))}`),
   note: (n) => _call("/integration360/note", { method: "POST", body: n }),
+  models: (dag, q = {}) => _call(`/integration360/lineage/${encodeURIComponent(dag)}/models${q.business_date ? `?date=${q.business_date}` : ""}`),
+  model: (dag, name, q = {}) => _call(`/integration360/lineage/${encodeURIComponent(dag)}/model/${encodeURIComponent(name)}${q.business_date ? `?date=${q.business_date}` : ""}`),
   lineage: (dag, q = {}) => _call(`/integration360/lineage/${encodeURIComponent(dag)}${q.business_date ? `?date=${q.business_date}` : ""}`),
   corrections: (dag, business_date, days = 400) => _call(`/integration360/corrections?days=${days}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}${business_date ? `&date=${business_date}` : ""}`),
   filesSummary: (days = 31, to) => _call(`/integration360/files/summary?days=${days}${to ? `&to=${to}` : ""}`),
