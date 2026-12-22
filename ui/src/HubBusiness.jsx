@@ -7,7 +7,7 @@ import HubQuarantine from "./HubQuarantine.jsx";
 import { PLAYS } from "./hubErrorPlays.js";
 import { ROLE, SEVERITY_COLOR, businessMarkdown } from "./hubBusiness.js";
 import { PIPELINES, CHANNELS, byChannel, counts, statusOf, STATUS_COLOR, STATUS_WORD, pipelineView } from "./hubPipelines.js";
-import { integration360Api, mergeLive, caseFromFinding } from "./integration360Api.js";
+import { integration360Api, mergeLive, caseFromFinding, caseFromVerdict } from "./integration360Api.js";
 
 // HubBusiness: CP Integration Hub for a business audience. Diagrams and tiles
 // with one-line captions, then the pipeline catalogue (PipelineCatalog, also
@@ -196,7 +196,7 @@ export function Record({ t, p, view, S, cases, onPickCase, L }) {
           <div style={{ fontSize: 12, color: th.text, margin: "6px 0 8px", lineHeight: 1.45 }}>{S.message}</div>
           <KVs rows={[["expected", S.expectation], ["observed", S.observed], ["threshold", S.threshold], ["rows", S.total ? `${S.bad.toLocaleString()} of ${S.total.toLocaleString()}` : "n/a"]]} /></div>, RED)}
         {col("Where it happened", <div style={{ fontSize: 11.5, color: th.text, lineHeight: 1.6 }}>
-          <div><b>Step:</b> {view.flow[S.flow][0]} <span style={{ color: RED, fontWeight: 700 }}>failed here</span>; everything after it waits</div>
+          <div><b>Step:</b> {view.flow[S.flow][0]} <span style={{ color: S.status === "warning" ? "#b8800f" : RED, fontWeight: 700 }}>{S.status === "warning" ? "needs a look here" : "failed here"}</span>; everything after it waits</div>
           <div><b>Task:</b> <span style={{ fontFamily: MONO }}>{view.dag[S.dagTask][0]}</span></div>
           <div><b>Column:</b> <span style={{ fontFamily: MONO }}>{S.column.split(":").slice(1).join(".")}</span> <span style={{ color: th.sub }}>(traced in the lineage below)</span></div>
           <div><b>Record:</b> {S.registry}</div></div>, AMBER)}
@@ -256,9 +256,14 @@ export function Fold({ t, title, summary, open: open0 = true, children, id }) {
 }
 
 /** Everything under the header for one run: what went wrong, bad records, where in the flow, where in the data. */
-export function RunDetail({ t, p, view, S, cases, onPickCase, L, folded }) {
+export function RunDetail({ t, p, view, S, cases, onPickCase, L, folded, dagLive }) {
   const f = S ? S.flow : -1, fd = S ? S.dagTask : -1;
-  const flowSummary = S ? `${view.flow[S.flow][0]} failed; everything after it waits · DAG: ${view.dag[S.dagTask][0]} failed, ${view.dag.length - 1 - S.dagTask} task${view.dag.length - 1 - S.dagTask === 1 ? "" : "s"} after it upstream_failed` : "every step on the path completed";
+  const stepWord = S ? (S.status === "warning" ? "needs a look" : "failed") : "";
+  const flowSummary = S ? `${view.flow[S.flow][0]} ${stepWord}; everything after it waits · DAG: ${view.dag[S.dagTask][0]}${S.engine === "verdict" ? "" : ` failed, ${view.dag.length - 1 - S.dagTask} task${view.dag.length - 1 - S.dagTask === 1 ? "" : "s"} after it upstream_failed`}` : "every step on the path completed";
+  // the DAG strip below is the design; what Airflow ran is drawn from the serialised DAG when the connector reads it
+  const dagNote = dagLive ? (dagLive.available ? null : `Designed shape, not the run: what Airflow actually ran is not drawn because ${dagLive.reason || "the Airflow connector did not answer"}.`) : null;
+  const strip = dagLive && dagLive.available ? <div data-dag-strip="live-above" style={{ fontSize: 10.5, color: MUTE, padding: "4px 0 8px" }}>The DAG Airflow ran, task by task, is drawn above from the serialised DAG.</div>
+    : <><DagStrip view={view} fd={fd} />{dagNote && <div data-dag-strip="designed" style={{ fontSize: 10.5, color: "#b8800f", padding: "0 0 8px" }}>{dagNote}</div>}</>;
   const dataSummary = `${new Set(view.graph.nodes.map((n) => n.table)).size} tables · ${view.graph.edges.length} column links${S ? ` · ${S.column.split(":").slice(1).join(".")} failed` : ""}`;
   return (
     <div>
@@ -266,13 +271,13 @@ export function RunDetail({ t, p, view, S, cases, onPickCase, L, folded }) {
       <BadRecords t={t} S={S} />
       {folded ? (
         <>
-          <Fold t={t} id="flow" title="Where in the flow" summary={flowSummary} open><FlowStrip view={view} f={f} /><DagStrip view={view} fd={fd} /></Fold>
+          <Fold t={t} id="flow" title="Where in the flow" summary={flowSummary} open><FlowStrip view={view} f={f} />{strip}</Fold>
           <Fold t={t} id="data" title="Where in the data" summary={dataSummary} open={false}><HubWires t={t} graph={view.graph} failed={S ? S.column : null} title={`${p.name}: where it lands`} /></Fold>
         </>
       ) : (
         <>
           <H t={t} hint="the step that failed is red; everything after it waits">Where in the flow</H>
-          <div style={{ border: `1px solid ${t.border || "#d9dee3"}`, borderRadius: 12, padding: "12px 12px 0", background: t.panel || "#fff" }}><FlowStrip view={view} f={f} /><DagStrip view={view} fd={fd} /></div>
+          <div style={{ border: `1px solid ${t.border || "#d9dee3"}`, borderRadius: 12, padding: "12px 12px 0", background: t.panel || "#fff" }}><FlowStrip view={view} f={f} />{strip}</div>
           <H t={t} hint="one box per table, a wire per column; the failed column is red and its path is lit">Where in the data</H>
           <HubWires t={t} graph={view.graph} failed={S ? S.column : null} title={`${p.name}: where it lands`} />
         </>
@@ -287,7 +292,10 @@ export function useLiveCases(p, view, L, findings) {
     const fs = (findings[p.dag_id] || []).filter((f) => ["fail", "failed", "error", "warn"].includes(String(f.status)));
     const ts = (L.failed_tasks || []).map((t) => ({ ...t, rule_kind: "airflow", status: t.state }));
     const base = fs.length ? fs : (L.failing || []).concat(L.warnings || []);
-    return base.concat(ts).map((f) => caseFromFinding(f, p, view));
+    const out = base.concat(ts).map((f) => caseFromFinding(f, p, view));
+    const v = L.verdict || null;
+    if (!out.length && v && (v.status === "red" || v.status === "amber")) return [caseFromVerdict(v, p, view)];   // amber or red with nothing else to show: the verdict says why
+    return out;
   }, [L, findings, p, view]);
 }
 

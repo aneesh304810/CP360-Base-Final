@@ -85,7 +85,7 @@ export function attention(hist, dates, limit = 8) {
       if (!set.has(r.business_date) || (r.status !== "red" && r.status !== "amber")) continue;
       const view = pipelineView(p);
       const c = (r.cases || []).map((id) => view.cases.find((x) => x.id === id)).find(Boolean);
-      out.push({ p, r, reason: c ? c.message : r.failed_task ? `task ${r.failed_task} failed${r.error_code ? `: ${r.error_code}` : ""}` : r.check_names && r.check_names.length ? `${r.failing_checks || r.warnings} check${(r.failing_checks || r.warnings) === 1 ? "" : "s"}: ${r.check_names.join(", ")}` : "needs a look" });
+      out.push({ p, r, reason: c ? c.message : r.reason ? r.reason : r.failed_task ? `task ${r.failed_task} failed${r.error_code ? `: ${r.error_code}` : ""}` : r.check_names && r.check_names.length ? `${r.failing_checks || r.warnings} check${(r.failing_checks || r.warnings) === 1 ? "" : "s"}: ${r.check_names.join(", ")}` : "needs a look" });
     }
   }
   return out.sort((a, b) => (b.r.business_date.localeCompare(a.r.business_date)) || (STATUS_RANK[b.r.status] - STATUS_RANK[a.r.status])).slice(0, limit);

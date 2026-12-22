@@ -65,6 +65,37 @@ export function mergeLive(pipelines, live) {
 }
 
 /** A live finding as the page's case shape, so the same record and bad-records panels draw it. */
+/** The case for a date whose verdict is red or amber but no dbt finding or failed task says why: the verdict's own reason,
+ *  placed on the step and the task the reason names, so the page never says "nothing wrong" under an amber light. */
+export function caseFromVerdict(v, p, view) {
+  const reason = String(v.reason || ""), R = reason.toLowerCase(), ft = String(v.failed_task || "");
+  const fi = (re) => Math.max(0, (view.flow || []).findIndex(([n]) => re.test(n)));
+  const di = (re) => Math.max(0, (view.dag || []).findIndex(([n]) => re.test(n)));
+  const last = Math.max(0, (view.flow || []).length - 1), lastTask = Math.max(0, (view.dag || []).length - 1);
+  let flow = 0, dagTask = di(/wait|sensor|intake/i), what = "", todo = "";
+  if (ft) {
+    dagTask = Math.max(0, (view.dag || []).findIndex(([n]) => n.startsWith(ft)));
+    flow = /imds|mart/i.test(ft) ? fi(/IMDS|Mart/i) : /int/i.test(ft) ? fi(/Intermediate/i) : /stg|stag/i.test(ft) ? fi(/Staging/i) : /close/i.test(ft) ? last : /load|valid/i.test(ft) ? fi(/Validate/i) : 0;
+    what = `task ${ft} failed`; todo = "The task's tries and its error line are in the DAG above; the full log is in Airflow.";
+  } else if (/quarantined/.test(R)) { flow = fi(/Validate/i); dagTask = di(/load/i); what = "a file was quarantined"; todo = "The registry row in the Files panel carries the error code and the detail. Correct the file and place it back in landing; the loader replays it."; }
+  else if (/failed:|load failed|raw count/.test(R)) { flow = fi(/RAW/i); dagTask = di(/load/i); what = "a load failed"; todo = "The registry row says what the loader hit. RAW rows for the date are checked before a retry so nothing is loaded twice."; }
+  else if (/not arrived|waiting for|not complete|missing/.test(R)) { flow = 0; dagTask = di(/wait|sensor|intake/i); what = "files are not in"; todo = "The date stays open until the file lands. Check the landing folder and the feed's delivery window; the sensor re-arms on the next schedule."; }
+  else if (/held|rejected by the provider/.test(R)) { flow = fi(/Staging/i); dagTask = di(/stg/i); what = "rows were held"; todo = "The held rows carry their reason in the staging DQ flags; the Reconcile tab lists them by reason, and they replay when the missing context arrives."; }
+  else if (/check.*failing/.test(R)) { flow = fi(/Intermediate/i); dagTask = di(/int/i); what = "a check failed"; todo = "The failing check is a dbt test; its rows are kept when store_failures is on."; }
+  else if (/after the deadline|past the deadline/.test(R)) { flow = last; dagTask = lastTask; what = "the date closed late"; todo = "Compare the arrival time of the last file with the cutoff; the SLA is set per pipeline."; }
+  else if (/gap|stalled/.test(R)) { flow = 0; dagTask = 0; what = "the stream has a gap"; todo = "A sequence gap or a stalled listener: the events panel names the box and the lag."; }
+  const red = v.status === "red", up = (x) => String(x || "").toUpperCase() || "UNKNOWN";
+  return {
+    id: `verdict-${v.business_date || ""}`, live: true, engine: "verdict", kind: "Pipeline verdict", severity: red ? "high" : "medium", status: red ? "failed" : "warning",
+    pipeline: p.name, dag: p.dag_id, rule: v.error_code || (ft ? `task ${ft}` : (reason.split(/[:;·]/)[0] || (red ? "failed" : "needs a look")).trim()),
+    expectation: "complete · on time · clean", observed: `${v.completeness || "unknown"} · ${v.timeliness || "unknown"} · ${v.correctness || "unknown"}`, threshold: v.closed ? `date ${v.closed === "open" ? "still open" : `closed ${v.closed}`}` : "",
+    bad: v.held_rows || 0, total: 0, message: reason || `Integration 360 judged this date ${red ? "red" : "amber"}: ${what || "see the panels on this page"}.`, cause: "",
+    sample: [{ completeness: up(v.completeness), timeliness: up(v.timeliness), correctness: up(v.correctness), closed: v.closed ? String(v.closed).toUpperCase() : "OPEN" }],
+    flow, dagTask, column: (view.graph && view.graph.focus) || "", registry: v.run_key ? `run ${v.run_key}` : v.business_date ? `business date ${v.business_date}` : "",
+    i360: `Integration 360 judged this date ${red ? "RED" : "AMBER"}${what ? ` because ${what}` : ""}. ${todo}`.trim(), records: null,
+  };
+}
+
 export function caseFromFinding(f, p, view) {
   const taskIdx = (view.dag || []).findIndex(([name]) => f.task_id && name.startsWith(f.task_id));
   const kind = { dbt_test: "Transformation tests", dbt_model: "Transformation tests", dbt_freshness: "Monitoring", great_expectations: "Validation", soda: "Monitoring", loader: "Validation", airflow: "Orchestration" }[f.rule_kind] || "Validation";

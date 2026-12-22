@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { PIPELINES, CHANNELS, CHANNEL_ORDER, statusOf, STATUS_COLOR, STATUS_WORD, pipelineView } from "./hubPipelines.js";
-import { integration360Api, withLiveDags } from "./integration360Api.js";
+import { integration360Api, withLiveDags, caseFromVerdict } from "./integration360Api.js";
 import { PipelineHeader, RunDetail, useLiveCases, Chip, Dot, H } from "./HubBusiness.jsx";
 import HubWires from "./HubWires.jsx";
 import { FlowStrip, DagStrip } from "./HubBusiness.jsx";
@@ -591,8 +591,9 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
   const r = rows.find((x) => x.business_date === date) || null;
   const L = live ? ((live.pipelines || {})[p.id] || (live.dags && p.dag_id ? live.dags[p.dag_id] : null)) : null;
   const liveForDate = L && L.run && (L.run.business_date === date || (L.verdict && L.verdict.business_date === date)) ? L : null;
-  const dag = useLiveDag(p, date, dagInit, !!liveForDate);
-  const tdag = useLiveDag(p.transformation_dag_id ? { ...p, dag_id: p.transformation_dag_id } : { ...p, dag_id: "" }, date, dagInit, !!liveForDate && !!p.transformation_dag_id);
+  const collected = !!r && !r.illustrative && r.status !== "none";                 // a date the store judged: what Airflow ran is read for it too
+  const dag = useLiveDag(p, date, dagInit, !!liveForDate || collected);
+  const tdag = useLiveDag(p.transformation_dag_id ? { ...p, dag_id: p.transformation_dag_id } : { ...p, dag_id: "" }, date, dagInit, (!!liveForDate || collected) && !!p.transformation_dag_id);
   // the store has nothing collected for this date and the ledger says the collection is behind: read the connectors directly
   const notCollected = !liveForDate && (!r || r.illustrative || r.status === "none") && !!(collection && collection.live_fallback) && !!p.dag_id;
   const [liveRead, setLiveRead] = useState(liveInit && p.dag_id ? liveInit[`${p.dag_id}:${date}`] || null : null);
@@ -605,7 +606,9 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
     integration360Api.findings(p.dag_id, { business_date: date }).then((res) => setFindings((f) => ({ ...f, [p.dag_id + ":" + date]: res.findings || [] }))).catch(() => {});
   }, [liveForDate, p.dag_id, date]); // eslint-disable-line react-hooks/exhaustive-deps
   const liveCases = useLiveCases(p, view, liveForDate, { [p.dag_id]: findings[p.dag_id + ":" + date] || [] });
-  const cases = liveForDate ? liveCases : view.cases.filter((c) => (r && r.cases ? r.cases.includes(c.id) : false));
+  const storedCases = view.cases.filter((c) => (r && r.cases ? r.cases.includes(c.id) : false));
+  // a judged date that is amber or red with no illustrative case: the verdict's own reason is the case, never "nothing wrong"
+  const cases = liveForDate ? liveCases : (!storedCases.length && collected && (r.status === "red" || r.status === "amber") ? [caseFromVerdict(r, p, view)] : storedCases);
   const [scen, setScen] = useState(null);
   const S = cases.find((x) => x.id === scen) || cases[0] || null;
   const status = r ? r.status : "none";
@@ -638,7 +641,7 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
       {dag && dag.available && <div data-run-dag style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}><LiveDag t={th} dag={dag} title={p.transformation_dag_id ? "Ingestion: what ran, task by task" : "What ran, task by task"} compact />{tdag && tdag.available && <div data-run-tdag style={{ marginTop: 8 }}><LiveDag t={th} dag={tdag} title="Transformation: what ran, task by task" compact /></div>}</div>}
       <CorrectionsPanel th={th} p={p} date={date} initial={correctionsInit && p.dag_id ? correctionsInit[`${p.dag_id}:${date}`] : undefined} />
       {p.channel === "file" && <FilesPanel th={th} files={files} date={date} />}
-      <RunDetail t={t} p={p} view={view} S={S} cases={cases} onPickCase={setScen} L={liveForDate} folded />
+      <RunDetail t={t} p={p} view={view} S={S} cases={cases} onPickCase={setScen} L={liveForDate} folded dagLive={p.dag_id && (liveForDate || collected) ? (dag ? { available: !!dag.available, reason: dag.reason } : { available: false, reason: "the Airflow connector has not answered yet" }) : null} />
       <div data-notes style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${th.border}` }}><b style={{ fontSize: 12.5, color: th.text }}>Notes on this run</b><span style={{ fontSize: 11, color: th.sub }}>kept with the run; shown in History</span></div>
         <div style={{ padding: "12px 14px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
