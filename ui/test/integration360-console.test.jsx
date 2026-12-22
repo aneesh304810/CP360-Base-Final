@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import fs from "node:fs";
 import path from "node:path";
 import Integration360Console from "../src/Integration360Console.jsx";
+import { versionsOf, changeFeed } from "../src/Integration360TimeTravel.jsx";
 import { businessDates, syntheticHistory, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur } from "../src/integration360History.js";
 import { PIPELINES } from "../src/hubPipelines.js";
 
@@ -245,6 +246,14 @@ ok(/At that moment/.test(tt) && /red<\/div>/.test(tt) && /RECCASHACTIVITIES quar
 ok(/QUARANTINED<\/span> → <span style="color:#0e8f7e">ARCHIVED/.test(tt) && !/NaN/.test(tt), "a status that moved is shown as words, never as a number");
 ok(/data-time-diff/.test(tt) && /data-diff-verdict="status"/.test(tt) && /data-diff-counts="RECCASHACTIVITIES"/.test(tt) && /Corrections seen in between/.test(tt) && /Runs in between/.test(tt) && /data-time-counts/.test(tt) && /data-time-events/.test(tt),
   "what changed since then: the verdict fields, the counts that moved, the corrections and runs in between; the counts then and every moment below");
+ok(/data-delta-view/.test(tt) && /DESCRIBE HISTORY swp_cash_processing@2026-11-27/.test(tt) && /VERSION AS OF 1/.test(tt) && /table_changes\('swp_cash_processing@2026-11-27', 1, 7\)/.test(tt) && /data-delta-history/.test(tt) && /RECONCILE/.test(tt) && /CORRECT CORRECTED_FILE/.test(tt),
+  "the Delta view: DESCRIBE HISTORY with one version per moment, VERSION AS OF the chosen one, table_changes between it and now");
+ok(/data-delta-changes/.test(tt) && /data-change="update_preimage"/.test(tt) && /data-change="update_postimage"/.test(tt) && /data-change="insert"/.test(tt) && />QUARANTINED</.test(tt) && />ARCHIVED</.test(tt),
+  "the change feed carries the pre-image and post-image of every value that moved, and inserts for what first appeared");
+const feed = changeFeed(tlFix.events, 1, 7);
+ok(versionsOf(tlFix.events).length === 8 && versionsOf(tlFix.events)[4].operation === "CORRECT CORRECTED_FILE" && feed.filter((c) => c.change_type === "update_preimage").length === feed.filter((c) => c.change_type === "update_postimage").length && feed.some((c) => c.entity === "RECCASHACTIVITIES" && c.key === "loaded" && c.change_type === "update_postimage" && c.value === 15204),
+  "versions number the moments; the feed pairs every pre-image with a post-image and reads the loaded count moving to 15,204");
+ok(changeFeed(tlFix.events, 7, 7).length === 0, "the same version twice has no changes");
 const ttEmpty = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "time" }, timeline: { "swp_cash_processing:2026-11-27": { events: [], moments: [], now: { counts: [] } } } }} />);
 ok(/data-time-travel="empty"/.test(ttEmpty) && /has not seen this date yet/.test(ttEmpty), "a date never observed says so");
 const linNone = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: { available: false } } }} />);
