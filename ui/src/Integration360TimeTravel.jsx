@@ -61,7 +61,9 @@ export default function Integration360TimeTravel({ t = {}, p, date, timeline, as
   if (timeline.error) return <div data-time-travel="error" style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${RED}`, borderRadius: 10, padding: "10px 14px", fontSize: 12.5 }}><b style={{ color: RED }}>The timeline could not be read.</b> <span style={{ color: th.sub }}>{timeline.error}</span></div>;
   const events = timeline.events || [], moments = timeline.moments || [];
   if (!events.length) return <div data-time-travel="empty" style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, color: th.sub }}>Integration 360 has not seen this date yet. The first collection records what it finds; every later observation that changes something adds a moment here.</div>;
-  const idx = asOf ? Math.max(0, moments.findIndex((m) => m >= asOf)) : moments.length - 1;
+  // standing at a moment means everything recorded up to and including that timestamp: the last index at or before it
+  const lastAt = (m0) => { let i = -1; moments.forEach((m, k) => { if (m <= m0) i = k; }); return i < 0 ? Math.max(0, moments.findIndex((m) => m >= m0)) : i; };
+  const idx = asOf ? lastAt(asOf) : moments.length - 1;
   const at = moments[idx] || moments[moments.length - 1];
   const stThen = timeline.as_of || timeline.now, stNow = timeline.now, diff = timeline.diff;
   const cell = { padding: "4px 8px", verticalAlign: "top" };
@@ -122,7 +124,7 @@ export default function Integration360TimeTravel({ t = {}, p, date, timeline, as
         // the Delta view of the same thing: versions as DESCRIBE HISTORY lists them, and table_changes between the two versions in play
         const versions = versionsOf(events);
         const toV = asOf ? idx : versions.length - 1;
-        const fromV = compare ? Math.max(0, moments.findIndex((m) => m >= compare)) : (asOf ? idx : Math.max(0, versions.length - 2));
+        const fromV = compare ? lastAt(compare) : (asOf ? idx : Math.max(0, versions.length - 2));
         const feed = asOf || compare ? changeFeed(events, compare ? fromV : fromV, compare ? toV : versions.length - 1) : [];
         const tbl = `${(p.dag_id || p.id || "").replace(/[^a-z0-9_]/gi, "_")}@${date}`;
         const lo = Math.min(fromV, compare ? toV : versions.length - 1), hi = Math.max(fromV, compare ? toV : versions.length - 1);
