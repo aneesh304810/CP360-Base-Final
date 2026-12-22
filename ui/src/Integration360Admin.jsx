@@ -26,7 +26,7 @@ export const HOW_TO_CONNECT = {
   airflow: ["Airflow's REST API: only needed for the one error line of a failed task when the metadata database is connected.",
     "The webserver's in-cluster URL (http://<service>.<project>.svc:8080/api/v1) with a user and password or a bearer token."],
   dbt: ["dbt run results from an artifacts volume, when one is mounted. With ephemeral task pods the results are in the logs instead and the listener reads them.",
-    "A folder holding <dag_id>/target/run_results.json; in OpenShift the artifacts PVC mounted read-only at /mnt/dbt-artifacts."],
+    "A folder holding <dag_id>/target/run_results.json, or <dag_id>/<stage>/target/ as the transformation DAG writes one target per stage (build_stg, build_int, build_imds); in OpenShift the artifacts PVC mounted read-only at /mnt/dbt-artifacts."],
   splunk: ["Pull the task pods' log stream from Splunk when the log forwarder cannot be given a second output.",
     "Search head URL, a token and the index; optional sourcetypes and extra search terms."],
   archive: ["The collector's file sink: NDJSON files the service ingests each pull and can replay in full.",

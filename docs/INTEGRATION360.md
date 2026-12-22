@@ -33,6 +33,21 @@ bbh_transformation_dag`. A pipeline's run for a date is the ingestion run whose 
 registry, since the DAG itself carries no business date; verdicts and history are kept per pipeline, so sharing the DAG does not
 merge the pipelines. When the event, API and outbound DAGs exist, put their names in the same file.
 
+## What the hub's code says, and what Integration 360 does with it
+
+From the hub repository's documentation (static review, December 2026):
+
+| In the hub | What Integration 360 does |
+|---|---|
+| `bbh_file_ingestion`: config-driven schedule, one active run, business date restored per work item | runs matched to a pipeline and date by the registry's load timestamps, since the run carries no business date |
+| `bbh_transformation_dag`: `build_stg`, `build_int`, `build_imds`, `generate_docs`, one business date in `YYYYMMDD`, a separate `target/` and `logs/` per stage | the transformation DAG is matched by the business date in its run conf; the dbt reader reads `<dag>/<stage>/target/` as well as `<dag>/target/`; the stage selectors `tag:stg`, `tag:int`, `tag:imds` resolve to models through the manifest |
+| the ingestion handoff triggers the transformation after a clean load | a date whose transformation never ran shows `dbt_build` as not run on the DAG drawing and the transformation DAG absent on the run page |
+| `FILE_REGISTRY` unique on (`FILE_NAME`, `BUSINESS_DATE`); a re-delivery resets the row and counts a retry | the corrections ledger remembers the row before and after, which the registry itself cannot |
+| loader error codes `FILE_EMPTY` to `QUARANTINE_MOVE_FAILED` | each has a class, a meaning and a fix in the taxonomy; the exceptions panel shows them |
+| `DATE_CONTROL` recheck, DQ failure persistence, reconciliation persistence and date-control advancement are not in the active stage sequence yet | the gate reads `DATE_CONTROL` as it is; the reconciliation is computed here, not read from the hub; when those land, the hub's own rows become the source |
+| dbt: staging as views, intermediate as incremental merge, the IMDS marts in per-group schemas, the warehouse dimensions over the enrichment link | the deployment's `pipelines.yml` names each IMDS mart with its own schema owner; the warehouse marts are left out until their connection is decided |
+| two generic loaders in the repository | the Airflow-side one (with the error codes above) is the one the taxonomy follows |
+
 ## Filling it
 
 - **Initial load, once.** From a laptop with the connectors configured, in the api folder with the same environment the API
