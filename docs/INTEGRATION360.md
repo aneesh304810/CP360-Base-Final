@@ -23,6 +23,16 @@ The store is the CP 360 database: `I360_STORE_URL` falls back to `CP_CATALOG_DB_
 The API log says `Integration 360 attached: store=... sources_on=[...]` on a good start, or `Integration 360 not attached: ...`
 with the reason.
 
+## The DAGs this deployment runs
+
+Airflow here runs two DAGs: `bbh_file_ingestion`, every 15 minutes in the overnight window, which loads whatever files are in
+landing for every pipeline, and `bbh_transformation_dag`, the dbt build. The vendored `pipelines.yml` names the designed DAGs,
+so this deployment carries its own `api/config/integration360/pipelines.yml`, which the bridge prefers and a refresh of the
+vendored package does not touch. In it every file pipeline runs on `bbh_file_ingestion` with `transformation_dag_id:
+bbh_transformation_dag`. A pipeline's run for a date is the ingestion run whose window covers its files' load timestamps in the
+registry, since the DAG itself carries no business date; verdicts and history are kept per pipeline, so sharing the DAG does not
+merge the pipelines. When the event, API and outbound DAGs exist, put their names in the same file.
+
 ## Filling it
 
 - **Initial load, once.** From a laptop with the connectors configured, in the api folder with the same environment the API

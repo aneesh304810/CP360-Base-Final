@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { PIPELINES, CHANNELS, CHANNEL_ORDER, statusOf, STATUS_COLOR, STATUS_WORD, pipelineView } from "./hubPipelines.js";
-import { integration360Api } from "./integration360Api.js";
+import { integration360Api, withLiveDags } from "./integration360Api.js";
 import { PipelineHeader, RunDetail, useLiveCases, Chip, Dot, H } from "./HubBusiness.jsx";
 import HubWires from "./HubWires.jsx";
 import { FlowStrip, DagStrip } from "./HubBusiness.jsx";
@@ -57,7 +57,8 @@ export default function Integration360Console({ t, initial }) {
   const hist = useMemo(() => mergeHistory(allDates, liveHist), [allDates, liveHist]);
 
   const level = levelOf(q);
-  const p = q.p ? PIPELINES.find((x) => x.id === q.p) : null;
+  const pipelines = useMemo(() => withLiveDags(PIPELINES, live), [live]);
+  const p = q.p ? pipelines.find((x) => x.id === q.p) : null;
   const end = q.end && allDates.includes(q.end) ? q.end : allDates[allDates.length - 1];
   const period = q.period || "month";
   const dates = useMemo(() => periodDates(period, end, allDates), [period, end, allDates]);
@@ -291,8 +292,8 @@ function useFiles(p, date, filesInit, want) {
   const [files, setFiles] = useState(filesInit ? filesInit[key] || null : null);
   useEffect(() => {
     if (!want || !p.dag_id || !date || files || filesInit) return;
-    Promise.all([integration360Api.recon(date, p.dag_id).catch(() => ({ rows: [] })), integration360Api.exceptions(date).catch(() => ({ exceptions: [] }))])
-      .then(([r, e]) => setFiles({ business_date: date, rows: r.rows || [], exceptions: (e.exceptions || []).filter((x) => !x.dag_id || x.dag_id === p.dag_id), available: true }))
+    Promise.all([integration360Api.recon(date, p.id).catch(() => ({ rows: [] })), integration360Api.exceptions(date).catch(() => ({ exceptions: [] }))])
+      .then(([r, e]) => setFiles({ business_date: date, rows: (r.rows || []).filter((x) => !x.pipeline_id || x.pipeline_id === p.id), exceptions: (e.exceptions || []).filter((x) => !x.dag_id || x.dag_id === p.dag_id), available: true }))
       .catch(() => setFiles({ business_date: date, rows: [], exceptions: [], available: false }));
   }, [want, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return files;
@@ -410,7 +411,7 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
     integration360Api.lineage(p.dag_id).then((g) => setLineage(g && g.available && g.nodes && g.nodes.length ? g : { available: false })).catch(() => setLineage({ available: false }));
   }, [tab, p.dag_id]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = (hist[p.id] || []).slice(-20);
-  const L = live && live.dags && p.dag_id ? live.dags[p.dag_id] : null;
+  const L = live ? ((live.pipelines || {})[p.id] || (live.dags && p.dag_id ? live.dags[p.dag_id] : null)) : null;
   const status = L ? L.status : rows[rows.length - 1] ? (rows[rows.length - 1].status === "none" ? statusOf(p) : rows[rows.length - 1].status) : statusOf(p);
   const [filter, setFilter] = useState("all");
   const shown = rows.slice().reverse().filter((r) => filter === "all" ? true : filter === "failed" ? r.status === "red" : filter === "bad" ? (r.bad_rows || 0) > 0 : r.note);
@@ -569,15 +570,16 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
   const files = useFiles(p, date, filesInit, p.channel === "file");
   const rows = hist[p.id] || [];
   const r = rows.find((x) => x.business_date === date) || null;
-  const L = live && live.dags && p.dag_id ? live.dags[p.dag_id] : null;
-  const liveForDate = L && L.run && L.run.business_date === date ? L : null;
+  const L = live ? ((live.pipelines || {})[p.id] || (live.dags && p.dag_id ? live.dags[p.dag_id] : null)) : null;
+  const liveForDate = L && L.run && (L.run.business_date === date || (L.verdict && L.verdict.business_date === date)) ? L : null;
   const dag = useLiveDag(p, date, dagInit, !!liveForDate);
+  const tdag = useLiveDag(p.transformation_dag_id ? { ...p, dag_id: p.transformation_dag_id } : { ...p, dag_id: "" }, date, dagInit, !!liveForDate && !!p.transformation_dag_id);
   // the store has nothing collected for this date and the ledger says the collection is behind: read the connectors directly
   const notCollected = !liveForDate && (!r || r.illustrative || r.status === "none") && !!(collection && collection.live_fallback) && !!p.dag_id;
   const [liveRead, setLiveRead] = useState(liveInit && p.dag_id ? liveInit[`${p.dag_id}:${date}`] || null : null);
   useEffect(() => {
     if (!notCollected || liveRead || liveInit) return;
-    integration360Api.live(p.dag_id, date).then(setLiveRead).catch(() => setLiveRead({ mode: "live", status: "none", reason: "the Integration 360 service did not answer", sources: {} }));
+    integration360Api.live(p.id, date).then(setLiveRead).catch(() => setLiveRead({ mode: "live", status: "none", reason: "the Integration 360 service did not answer", sources: {} }));
   }, [notCollected, p.dag_id, date]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!liveForDate || !p.dag_id || findings[p.dag_id + ":" + date]) return;
@@ -614,7 +616,7 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
         {S && !S.live && <span role="link" tabIndex={0} onClick={() => { try { window.location.hash = "hub"; } catch { /* no window */ } }} style={{ marginLeft: "auto", color: BLUE, cursor: "pointer" }}>Replay this scenario in the Business view</span>}
       </div>
       {notCollected && <LiveReadPanel th={th} p={p} date={date} read={liveRead} />}
-      {dag && dag.available && <div data-run-dag style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}><LiveDag t={th} dag={dag} title="What ran, task by task" compact /></div>}
+      {dag && dag.available && <div data-run-dag style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}><LiveDag t={th} dag={dag} title={p.transformation_dag_id ? "Ingestion: what ran, task by task" : "What ran, task by task"} compact />{tdag && tdag.available && <div data-run-tdag style={{ marginTop: 8 }}><LiveDag t={th} dag={tdag} title="Transformation: what ran, task by task" compact /></div>}</div>}
       <CorrectionsPanel th={th} p={p} date={date} initial={correctionsInit && p.dag_id ? correctionsInit[`${p.dag_id}:${date}`] : undefined} />
       {p.channel === "file" && <FilesPanel th={th} files={files} date={date} />}
       <RunDetail t={t} p={p} view={view} S={S} cases={cases} onPickCase={setScen} L={liveForDate} folded />

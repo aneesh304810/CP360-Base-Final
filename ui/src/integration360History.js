@@ -45,7 +45,8 @@ export function syntheticHistory(p, dates) {
 export function mergeHistory(dates, liveHist) {
   const out = {};
   for (const p of PIPELINES) {
-    const live = liveHist && liveHist.dags && p.dag_id ? liveHist.dags[p.dag_id] : null;
+    // the service answers per pipeline id (several pipelines may share one ingestion DAG); the designed dag id is the fallback
+    const live = liveHist && liveHist.dags ? (liveHist.dags[p.id] || (p.dag_id ? liveHist.dags[p.dag_id] : null)) : null;
     if (live && live.length) {
       const byDate = Object.fromEntries(live.map((r) => [r.business_date, { ...r, illustrative: false, closed: r.state === "failed" ? "open" : r.ended_at ? String(r.ended_at).slice(11, 16) : null }]));
       out[p.id] = dates.map((bd) => byDate[bd] || { business_date: bd, illustrative: false, status: "none", state: null, duration_s: null, failing_checks: 0, warnings: 0, bad_rows: 0, note: false, cases: [] });

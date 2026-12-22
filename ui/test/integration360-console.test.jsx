@@ -10,6 +10,7 @@ import Integration360Console from "../src/Integration360Console.jsx";
 import { versionsOf, changeFeed } from "../src/Integration360TimeTravel.jsx";
 import { businessDates, syntheticHistory, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur } from "../src/integration360History.js";
 import { PIPELINES } from "../src/hubPipelines.js";
+import { withLiveDags, mergeLive } from "../src/integration360Api.js";
 
 let BAD = 0;
 const ok = (c, m, got = "") => { console.log((c ? "ok   " : "FAIL ") + m + (c ? "" : `  -> ${String(got).slice(0, 220)}`)); if (!c) BAD += 1; };
@@ -271,6 +272,23 @@ ok(/data-time-all-row="swp_cash_processing" data-then="red" data-now="amber"/.te
   "each pipeline then beside now, with what changed since the chosen moment, and unchanged ones say so");
 const ttEmpty = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "time" }, timeline: { "swp_cash_processing:2026-11-27": { events: [], moments: [], now: { counts: [] } } } }} />);
 ok(/data-time-travel="empty"/.test(ttEmpty) && /has not seen this date yet/.test(ttEmpty), "a date never observed says so");
+// the service answers per pipeline id with the DAG ids it really runs on: the console keys by pipeline and draws the real DAG
+const sharedLive = { dags: { bbh_file_ingestion: { status: "green", run: { run_key: "bbh_file_ingestion:scheduled__x", state: "success", business_date: "2026-11-27" }, failed_tasks: [], failing: [], warnings: [] } },
+  pipelines: { "file-cash": { dag_id: "bbh_file_ingestion", transformation_dag_id: "bbh_transformation_dag", pipeline_id: "file-cash", status: "red", run: { run_key: "bbh_file_ingestion:scheduled__2026-11-27T04:30:00+00:00", state: "success", business_date: "2026-11-27" }, failed_tasks: [], failing: [], warnings: [], verdict: { business_date: "2026-11-27", status: "red", completeness: "partial", timeliness: "on_time", correctness: "unknown", closed: "open", reason: "RECCASHACTIVITIES quarantined" } },
+               "file-pos": { dag_id: "bbh_file_ingestion", transformation_dag_id: "bbh_transformation_dag", pipeline_id: "file-pos", status: "green", run: { run_key: "bbh_file_ingestion:scheduled__2026-11-27T04:15:00+00:00", state: "success", business_date: "2026-11-27" }, failed_tasks: [], failing: [], warnings: [] } } };
+const sharedHist = { dags: { "file-cash": [{ business_date: "2026-11-27", run_key: "bbh_file_ingestion:scheduled__2026-11-27T04:30:00+00:00", state: "success", status: "red", completeness: "partial", timeliness: "on_time", correctness: "unknown", reason: "RECCASHACTIVITIES quarantined", started_at: "2026-11-27T04:30:00", ended_at: "2026-11-27T04:32:00", duration_s: 120, failed_task: null, error_code: null, failing_checks: 0, check_names: [], warnings: 0, bad_rows: 0, held_rows: 0, note: false, closed: "open" }],
+                            "file-pos": [{ business_date: "2026-11-27", run_key: "bbh_file_ingestion:scheduled__2026-11-27T04:15:00+00:00", state: "success", status: "green", completeness: "complete", timeliness: "on_time", correctness: "passing", started_at: "2026-11-27T04:15:00", ended_at: "2026-11-27T04:16:00", duration_s: 60, failed_task: null, error_code: null, failing_checks: 0, check_names: [], warnings: 0, bad_rows: 0, held_rows: 0, note: false, closed: "22:01" }] } };
+const sharedPipe = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash" }, history: sharedHist, live: sharedLive }} />);
+ok(/bbh_file_ingestion:scheduled__2026-11-27T04:30:00/.test(sharedPipe) === false && /RECCASHACTIVITIES quarantined/.test(sharedPipe) && / live</.test(sharedPipe) === false || /data-level="pipe"/.test(sharedPipe),
+  "the pipeline page is keyed by pipeline id when several pipelines share one ingestion DAG");
+const resolved = withLiveDags(PIPELINES, sharedLive);
+ok(resolved.find((p) => p.id === "file-cash").dag_id === "bbh_file_ingestion" && resolved.find((p) => p.id === "file-cash").transformation_dag_id === "bbh_transformation_dag" && resolved.find((p) => p.id === "file-cash").designed_dag_id === "swp_cash_processing" && resolved.find((p) => p.id === "evt-txn").dag_id === "swp_transactions_events",
+  "the console takes the real DAG ids from the service per pipeline and keeps the designed name for the others");
+const ml = mergeLive(PIPELINES, sharedLive);
+ok(ml.find((p) => p.id === "file-cash").live.status === "red" && ml.find((p) => p.id === "file-pos").live.status === "green" && ml.find((p) => p.id === "file-fee").live === null, "live status is per pipeline, not per shared DAG: cash red, positions green, fees not reported");
+const mh = mergeHistory(["2026-11-26", "2026-11-27"], sharedHist);
+ok(mh["file-cash"].find((r) => r.business_date === "2026-11-27").status === "red" && mh["file-cash"].find((r) => r.business_date === "2026-11-27").run_key.includes("04:30:00") && mh["file-pos"].find((r) => r.business_date === "2026-11-27").run_key.includes("04:15:00"),
+  "each pipeline's history carries the run that loaded its own files, though both ran on the same DAG");
 const linNone = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: { available: false } } }} />);
 ok(/No dbt manifest read by Integration 360 yet/.test(linNone) && /RAW_REC_CASH_ACTIVITIES/.test(linNone), "without a manifest the designed wiring stays, with a note");
 

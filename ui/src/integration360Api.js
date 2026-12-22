@@ -44,13 +44,19 @@ export const integration360Api = {
 };
 
 /** The live status word for a dag summary (as /pipelines returns it), or null. */
+/** The pipelines with the DAG ids the service really runs them on: the deployed ingestion DAG and the transformation DAG replace the
+ * designed names once the service has answered, so every call for a run, a DAG drawing or a timeline names the real DAG. */
+export function withLiveDags(pipelines, live) {
+  const pipes = (live && live.pipelines) || {};
+  return pipelines.map((p) => { const lp = pipes[p.id]; return lp ? { ...p, dag_id: lp.dag_id || p.dag_id, transformation_dag_id: lp.transformation_dag_id || null, designed_dag_id: p.dag_id } : p; });
+}
 export const liveStatus = (d) => (d && d.status) || null;
 
 /** The pipelines with live records laid over: status, last run, failed tasks and failing checks. Pure, for tests. */
 export function mergeLive(pipelines, live) {
-  const dags = (live && live.dags) || {};
+  const dags = (live && live.dags) || {}, pipes = (live && live.pipelines) || {};
   return pipelines.map((p) => {
-    const d = p.dag_id ? dags[p.dag_id] : null;
+    const d = pipes[p.id] || (p.dag_id ? dags[p.dag_id] : null);
     if (!d) return { ...p, live: null };
     return { ...p, live: { status: d.status, run: d.run, failedTasks: d.failed_tasks || [], failing: d.failing || [], warnings: d.warnings || [], tasksTotal: d.tasks_total, testsTotal: d.tests_total } };
   });

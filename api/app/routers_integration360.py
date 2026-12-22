@@ -35,12 +35,15 @@ router = APIRouter()
 _state: dict = {"attached": False, "error": None}
 
 
+LOCAL = HERE.parent / "config" / "integration360"   # api/config/integration360: this deployment's own copies, which win over the vendored ones
+
+
 def _defaults() -> None:
     cfg = PKG / "config"
     for env, name in (("I360_PIPELINES_FILE", "pipelines.yml"), ("I360_RULES_FILE", "rules.yml"), ("I360_TAXONOMY_FILE", "taxonomy.yml"),
                       ("I360_SCHEMA_REGISTRY_FILE", "schema_registry.yml")):
         if not os.environ.get(env, "").strip():
-            os.environ[env] = str(cfg / name)
+            os.environ[env] = str(LOCAL / name) if (LOCAL / name).exists() else str(cfg / name)
     if not os.environ.get("I360_SECRETS_FILE", "").strip():
         os.environ["I360_SECRETS_FILE"] = os.environ.get("I360_SECRETS_FILE_DEFAULT", "/tmp/i360.env")
 

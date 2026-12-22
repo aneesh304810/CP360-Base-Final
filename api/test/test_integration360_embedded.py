@@ -33,7 +33,8 @@ def ok(cond, msg, extra=None):
 import app.routers_integration360 as R  # noqa: E402
 
 ok(R.status()["error"] is None, "the vendored routers mounted", R.status())
-ok(os.environ["I360_PIPELINES_FILE"].endswith(os.path.join("api", "integration360", "config", "pipelines.yml")), "the config files default to the vendored copies", os.environ["I360_PIPELINES_FILE"])
+ok(os.environ["I360_PIPELINES_FILE"].endswith(os.path.join("api", "config", "integration360", "pipelines.yml")) and os.environ["I360_RULES_FILE"].endswith(os.path.join("api", "integration360", "config", "rules.yml")),
+   "the deployment's own pipelines.yml wins over the vendored one; the other config files default to the vendored copies", os.environ["I360_PIPELINES_FILE"])
 
 app = FastAPI()
 app.include_router(R.router)
@@ -67,9 +68,12 @@ t0 = _t.time(); rows = _adm.check_all(timeout_s=1.0); took = _t.time() - t0
 _adm.check = _orig
 gw = next(r for r in rows if r["key"] == "gateway")
 ok(gw["state"] == "failed" and "timed out" in gw["detail"] and took < 3, "a connector that hangs reports timed out and does not hold the others", (gw, round(took, 1)))
+pl = c.get("/integration360/pipelines", params={"days": 14}).json()["pipelines"]
+ok(pl["file-cash"]["dag_id"] == "bbh_file_ingestion" and pl["file-cash"]["transformation_dag_id"] == "bbh_transformation_dag" and pl["file-pos"]["dag_id"] == "bbh_file_ingestion" and pl["evt-txn"]["dag_id"] == "swp_transactions_events",
+   "every file pipeline runs on the deployment's ingestion DAG with the transformation DAG beside it; the other channels keep their names", {k: v.get("dag_id") for k, v in pl.items()})
 dag = c.get("/integration360/dag/swp_positions_processing")
 ok(dag.status_code == 200 and dag.json()["available"] is False and "Airflow connectors are off" in dag.json()["reason"], "without Airflow the DAG endpoint says what to connect")
-lv = c.get("/integration360/live/swp_positions_processing", params={"date": "2026-12-18"})
+lv = c.get("/integration360/live/file-pos", params={"date": "2026-12-18"})
 ok(lv.status_code == 200 and lv.json()["mode"] == "live" and lv.json()["status"] == "none", "the live read answers with nothing readable when no connector is on")
 colr = c.post("/integration360/collect", json={"dates": ["2026-12-18"], "mode": "manual", "requested_by": "test"})
 ok(colr.status_code == 200 and colr.json()["status"] == "succeeded", "a collection runs inside the CP 360 API and writes the ledger", colr.text[:200])
