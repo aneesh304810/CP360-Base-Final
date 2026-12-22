@@ -133,16 +133,16 @@ export function PipelineHeader({ t, p, status, L, compact }) {
     </div>);
 }
 
-export function FlowStrip({ view, f }) {
+export function FlowStrip({ view, f, warn }) {
   const n = view.flow.length, w = 120, gap = 20, x0 = 20;
   const X = (i) => x0 + i * (w + gap);
-  const kindOf = (i) => f >= 0 && i === f ? "bad" : f >= 0 && i > f ? "mute" : "acc";
+  const kindOf = (i) => f >= 0 && i === f ? (warn ? "warn" : "bad") : f >= 0 && i > f ? "mute" : "acc";
   return (
     <svg viewBox="0 0 1000 140" width="100%" style={{ display: "block" }} role="img" aria-label="where in the flow">
       <Defs />
       {view.flow.map(([l, s], i) => (
         <g key={l}>
-          <Box x={X(i)} y={20} w={w} h={52} label={l} s={f >= 0 && i > f ? "waits" : f === i ? "failed here" : "ok"} kind={kindOf(i)} />
+          <Box x={X(i)} y={20} w={w} h={52} label={l} s={f >= 0 && i > f ? "waits" : f === i ? (warn ? "waiting here" : "failed here") : "ok"} kind={kindOf(i)} />
           <foreignObject x={X(i) - 6} y={78} width={w + 12} height={56}>
             <div style={{ fontSize: 8.5, color: MUTE, textAlign: "center", lineHeight: 1.3 }}>{s}</div></foreignObject>
           {i < n - 1 && <Line d={`M${X(i) + w},46 L${X(i + 1)},46`} m={f >= 0 && i >= f ? "hbArr" : "hbAcc"} dash={f >= 0 && i >= f} />}
@@ -150,7 +150,8 @@ export function FlowStrip({ view, f }) {
     </svg>);
 }
 
-export function DagStrip({ view, fd }) {
+export function DagStrip({ view, fd, warn }) {
+  const hi = warn ? "#fdf1d8" : "#fae0e2", hs = warn ? AMBER : RED;
   const n = view.dag.length, w = Math.min(104, Math.floor((960 - (n - 1) * 20) / n)), gap = 20, x0 = 20;
   const X = (i) => x0 + i * (w + gap);
   return (
@@ -158,10 +159,10 @@ export function DagStrip({ view, fd }) {
       <Defs />
       {view.dag.map(([l], i) => (
         <g key={l}>
-          <rect x={X(i)} y={14} width={w} height={40} rx="20" fill={fd === i ? "#fae0e2" : fd >= 0 && i > fd ? "#f6f8fa" : "#e6f4f2"} stroke={fd === i ? RED : fd >= 0 && i > fd ? "#b8c4ce" : TEAL} strokeWidth={fd === i ? 2.2 : 1.4} strokeDasharray={fd >= 0 && i > fd ? "5 4" : undefined} />
+          <rect x={X(i)} y={14} width={w} height={40} rx="20" fill={fd === i ? hi : fd >= 0 && i > fd ? "#f6f8fa" : "#e6f4f2"} stroke={fd === i ? hs : fd >= 0 && i > fd ? "#b8c4ce" : TEAL} strokeWidth={fd === i ? 2.2 : 1.4} strokeDasharray={fd >= 0 && i > fd ? "5 4" : undefined} />
           <text x={X(i) + w / 2} y={fd === i || (fd >= 0 && i > fd) ? 32 : 38} fontSize="9.5" fontWeight="700" fill={NAVY} textAnchor="middle">{l}</text>
-          {fd === i && <text x={X(i) + w / 2} y={46} fontSize="8" fontWeight="700" fill={RED} textAnchor="middle">failed</text>}
-          {fd >= 0 && i > fd && <text x={X(i) + w / 2} y={46} fontSize="8" fill={MUTE} textAnchor="middle">upstream_failed</text>}
+          {fd === i && <text x={X(i) + w / 2} y={46} fontSize="8" fontWeight="700" fill={hs} textAnchor="middle">{warn ? "waiting" : "failed"}</text>}
+          {fd >= 0 && i > fd && <text x={X(i) + w / 2} y={46} fontSize="8" fill={MUTE} textAnchor="middle">{warn ? "not yet run" : "upstream_failed"}</text>}
           {i < n - 1 && <Line d={`M${X(i) + w},34 L${X(i + 1)},34`} dash={fd >= 0 && i >= fd} />}
         </g>))}
     </svg>);
@@ -198,7 +199,7 @@ export function Record({ t, p, view, S, cases, onPickCase, L }) {
         {col("Where it happened", <div style={{ fontSize: 11.5, color: th.text, lineHeight: 1.6 }}>
           <div><b>Step:</b> {view.flow[S.flow][0]} <span style={{ color: S.status === "warning" ? "#b8800f" : RED, fontWeight: 700 }}>{S.status === "warning" ? "needs a look here" : "failed here"}</span>; everything after it waits</div>
           <div><b>Task:</b> <span style={{ fontFamily: MONO }}>{view.dag[S.dagTask][0]}</span></div>
-          <div><b>Column:</b> <span style={{ fontFamily: MONO }}>{S.column.split(":").slice(1).join(".")}</span> <span style={{ color: th.sub }}>(traced in the lineage below)</span></div>
+          {S.column ? <div><b>Column:</b> <span style={{ fontFamily: MONO }}>{S.column.split(":").slice(1).join(".")}</span> <span style={{ color: th.sub }}>(traced in the lineage below)</span></div> : null}
           <div><b>Record:</b> {S.registry}</div></div>, AMBER)}
         {col("The issue, and what to do", <div style={{ fontSize: 11.5, color: th.text, lineHeight: 1.5 }}>
           <div><b>Root cause.</b> {S.cause || (S.live ? "Not written yet: type it against this finding and it is kept with the run." : "")}</div>
@@ -257,29 +258,30 @@ export function Fold({ t, title, summary, open: open0 = true, children, id }) {
 
 /** Everything under the header for one run: what went wrong, bad records, where in the flow, where in the data. */
 export function RunDetail({ t, p, view, S, cases, onPickCase, L, folded, dagLive }) {
-  const f = S ? S.flow : -1, fd = S ? S.dagTask : -1;
-  const stepWord = S ? (S.status === "warning" ? "needs a look" : "failed") : "";
+  const f = S ? S.flow : -1, fd = S ? S.dagTask : -1, warn = !!S && S.status === "warning";
+  const stepWord = S ? (S.status === "warning" ? "is waiting" : "failed") : "";
   const flowSummary = S ? `${view.flow[S.flow][0]} ${stepWord}; everything after it waits · DAG: ${view.dag[S.dagTask][0]}${S.engine === "verdict" ? "" : ` failed, ${view.dag.length - 1 - S.dagTask} task${view.dag.length - 1 - S.dagTask === 1 ? "" : "s"} after it upstream_failed`}` : "every step on the path completed";
   // the DAG strip below is the design; what Airflow ran is drawn from the serialised DAG when the connector reads it
   const dagNote = dagLive ? (dagLive.available ? null : `Designed shape, not the run: what Airflow actually ran is not drawn because ${dagLive.reason || "the Airflow connector did not answer"}.`) : null;
   const strip = dagLive && dagLive.available ? <div data-dag-strip="live-above" style={{ fontSize: 10.5, color: MUTE, padding: "4px 0 8px" }}>The DAG Airflow ran, task by task, is drawn above from the serialised DAG.</div>
-    : <><DagStrip view={view} fd={fd} />{dagNote && <div data-dag-strip="designed" style={{ fontSize: 10.5, color: "#b8800f", padding: "0 0 8px" }}>{dagNote}</div>}</>;
-  const dataSummary = `${new Set(view.graph.nodes.map((n) => n.table)).size} tables · ${view.graph.edges.length} column links${S ? ` · ${S.column.split(":").slice(1).join(".")} failed` : ""}`;
+    : <><DagStrip view={view} fd={fd} warn={warn} />{dagNote && <div data-dag-strip="designed" style={{ fontSize: 10.5, color: "#b8800f", padding: "0 0 8px" }}>{dagNote}</div>}</>;
+  const failedCol = S && S.column ? S.column : null;
+  const dataSummary = `${new Set(view.graph.nodes.map((n) => n.table)).size} tables · ${view.graph.edges.length} column links${failedCol ? ` · ${failedCol.split(":").slice(1).join(".")} failed` : S ? " · no column failed" : ""}`;
   return (
     <div>
       <Record t={t} p={p} view={view} S={S} cases={cases} onPickCase={onPickCase} L={L} />
       <BadRecords t={t} S={S} />
       {folded ? (
         <>
-          <Fold t={t} id="flow" title="Where in the flow" summary={flowSummary} open><FlowStrip view={view} f={f} />{strip}</Fold>
-          <Fold t={t} id="data" title="Where in the data" summary={dataSummary} open={false}><HubWires t={t} graph={view.graph} failed={S ? S.column : null} title={`${p.name}: where it lands`} /></Fold>
+          <Fold t={t} id="flow" title="Where in the flow" summary={flowSummary} open><FlowStrip view={view} f={f} warn={warn} />{strip}</Fold>
+          <Fold t={t} id="data" title="Where in the data" summary={dataSummary} open={false}><HubWires t={t} graph={view.graph} failed={failedCol} title={`${p.name}: where it lands`} /></Fold>
         </>
       ) : (
         <>
           <H t={t} hint="the step that failed is red; everything after it waits">Where in the flow</H>
-          <div style={{ border: `1px solid ${t.border || "#d9dee3"}`, borderRadius: 12, padding: "12px 12px 0", background: t.panel || "#fff" }}><FlowStrip view={view} f={f} />{strip}</div>
+          <div style={{ border: `1px solid ${t.border || "#d9dee3"}`, borderRadius: 12, padding: "12px 12px 0", background: t.panel || "#fff" }}><FlowStrip view={view} f={f} warn={warn} />{strip}</div>
           <H t={t} hint="one box per table, a wire per column; the failed column is red and its path is lit">Where in the data</H>
-          <HubWires t={t} graph={view.graph} failed={S ? S.column : null} title={`${p.name}: where it lands`} />
+          <HubWires t={t} graph={view.graph} failed={failedCol} title={`${p.name}: where it lands`} />
         </>
       )}
     </div>);

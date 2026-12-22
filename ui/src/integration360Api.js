@@ -91,7 +91,7 @@ export function caseFromVerdict(v, p, view) {
     expectation: "complete · on time · clean", observed: `${v.completeness || "unknown"} · ${v.timeliness || "unknown"} · ${v.correctness || "unknown"}`, threshold: v.closed ? `date ${v.closed === "open" ? "still open" : `closed ${v.closed}`}` : "",
     bad: v.held_rows || 0, total: 0, message: reason || `Integration 360 judged this date ${red ? "red" : "amber"}: ${what || "see the panels on this page"}.`, cause: "",
     sample: [{ completeness: up(v.completeness), timeliness: up(v.timeliness), correctness: up(v.correctness), closed: v.closed ? String(v.closed).toUpperCase() : "OPEN" }],
-    flow, dagTask, column: (view.graph && view.graph.focus) || "", registry: v.run_key ? `run ${v.run_key}` : v.business_date ? `business date ${v.business_date}` : "",
+    flow, dagTask, column: "", registry: v.run_key ? `run ${v.run_key}` : v.business_date ? `business date ${v.business_date}` : "",
     i360: `Integration 360 judged this date ${red ? "RED" : "AMBER"}${what ? ` because ${what}` : ""}. ${todo}`.trim(), records: null,
   };
 }
