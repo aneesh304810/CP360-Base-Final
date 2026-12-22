@@ -242,6 +242,7 @@ const tt = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "
 ok(/data-time-tab/.test(tt) && /data-time-travel="8"/.test(tt) && /8 moments from 2026-11-27 04:30 to 2026-11-28 09:30/.test(tt) && /data-time-slider/.test(tt) && (tt.match(/data-moment="/g) || []).length === 8,
   "the Time travel tab lists every moment the date was seen with a slider over them", tt.slice(0, 300));
 ok(/At that moment/.test(tt) && /red<\/div>/.test(tt) && /RECCASHACTIVITIES quarantined \(TRAILER_COUNT_MISMATCH\)/.test(tt) && /Now<\/div>|>Now</.test(tt) && /3 rows held/.test(tt), "the state at the chosen moment stands beside the state now");
+ok(/QUARANTINED<\/span> → <span style="color:#0e8f7e">ARCHIVED/.test(tt) && !/NaN/.test(tt), "a status that moved is shown as words, never as a number");
 ok(/data-time-diff/.test(tt) && /data-diff-verdict="status"/.test(tt) && /data-diff-counts="RECCASHACTIVITIES"/.test(tt) && /Corrections seen in between/.test(tt) && /Runs in between/.test(tt) && /data-time-counts/.test(tt) && /data-time-events/.test(tt),
   "what changed since then: the verdict fields, the counts that moved, the corrections and runs in between; the counts then and every moment below");
 const ttEmpty = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "time" }, timeline: { "swp_cash_processing:2026-11-27": { events: [], moments: [], now: { counts: [] } } } }} />);
