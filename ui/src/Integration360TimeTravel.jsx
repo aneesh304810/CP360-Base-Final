@@ -18,7 +18,7 @@ export function stateSummary(st) {
   return v ? `${v.status || "none"} · complete ${v.completeness || "?"} · on time ${v.timeliness || "?"} · correct ${v.correctness || "?"}${v.reason ? ` · ${v.reason}` : ""}` : "not judged yet";
 }
 
-/** The moments numbered as versions, the way a Delta table's DESCRIBE HISTORY numbers commits: version 0 is the first thing seen. */
+/** The moments numbered as versions of the date: version 0 is the first thing Integration 360 saw, every later moment is one more. */
 export function versionsOf(events) {
   return (events || []).map((e, i) => ({ version: i, timestamp: e.at, operation: e.kind === "verdict" ? "JUDGE" : e.kind === "counts" ? "RECONCILE" : e.kind === "correction" ? `CORRECT ${String(e.subkind || "").toUpperCase()}` : e.kind === "run" ? "RUN" : "NOTE",
     parameters: e.kind === "counts" ? { interface: e.interface } : e.kind === "correction" ? { file: e.file_name || "" } : e.kind === "run" ? { run: e.run_key ? String(e.run_key).split(":").slice(1).join(":") : "" } : e.kind === "verdict" ? { status: e.status } : {},
@@ -27,8 +27,8 @@ export function versionsOf(events) {
     event: e }));
 }
 
-/** The change feed between two versions, the way table_changes(table, from, to) reads: one row per changed thing, with the
- * pre-image and the post-image of a value that changed, or insert for something that first appeared. */
+/** The change ledger between two versions: one line per thing that changed, a before line and an after line for a value that
+ * moved, and an "appeared" line for something seen for the first time. */
 export function changeFeed(events, fromV, toV) {
   const lo = Math.min(fromV, toV), hi = Math.max(fromV, toV);
   const out = [];
@@ -38,17 +38,17 @@ export function changeFeed(events, fromV, toV) {
     if (e.kind === "verdict") {
       const prev = lastVerdict.v; lastVerdict.v = e; lastVerdict.at = v;
       if (v > lo) {
-        if (prev) ["status", "completeness", "timeliness", "correctness", "closed", "held_rows", "failing_checks", "reason"].forEach((k) => { const a = k === "status" ? prev.status : prev.detail[k], b = k === "status" ? e.status : e.detail[k]; if ((a == null ? null : String(a)) !== (b == null ? null : String(b))) { out.push({ change_type: "update_preimage", commit_version: v, commit_timestamp: e.at, entity: "verdict", key: k, value: a }); out.push({ change_type: "update_postimage", commit_version: v, commit_timestamp: e.at, entity: "verdict", key: k, value: b }); } });
-        else out.push({ change_type: "insert", commit_version: v, commit_timestamp: e.at, entity: "verdict", key: "status", value: e.status });
+        if (prev) ["status", "completeness", "timeliness", "correctness", "closed", "held_rows", "failing_checks", "reason"].forEach((k) => { const a = k === "status" ? prev.status : prev.detail[k], b = k === "status" ? e.status : e.detail[k]; if ((a == null ? null : String(a)) !== (b == null ? null : String(b))) { out.push({ change: "before", version: v, at: e.at, entity: "verdict", key: k, value: a }); out.push({ change: "after", version: v, at: e.at, entity: "verdict", key: k, value: b }); } });
+        else out.push({ change: "appeared", version: v, at: e.at, entity: "verdict", key: "status", value: e.status });
       }
     } else if (e.kind === "counts") {
       const prev = lastCounts[e.interface]; lastCounts[e.interface] = e;
       if (v > lo) {
-        if (prev) ["status", "promised", "loaded", "staged", "held", "passed", "merged", "landed"].forEach((k) => { const a = prev.detail[k], b = e.detail[k]; if ((a == null ? null : String(a)) !== (b == null ? null : String(b))) { out.push({ change_type: "update_preimage", commit_version: v, commit_timestamp: e.at, entity: e.interface, key: k, value: a }); out.push({ change_type: "update_postimage", commit_version: v, commit_timestamp: e.at, entity: e.interface, key: k, value: b }); } });
-        else out.push({ change_type: "insert", commit_version: v, commit_timestamp: e.at, entity: e.interface, key: "counts", value: `promised ${e.detail.promised ?? ""} loaded ${e.detail.loaded ?? ""}` });
+        if (prev) ["status", "promised", "loaded", "staged", "held", "passed", "merged", "landed"].forEach((k) => { const a = prev.detail[k], b = e.detail[k]; if ((a == null ? null : String(a)) !== (b == null ? null : String(b))) { out.push({ change: "before", version: v, at: e.at, entity: e.interface, key: k, value: a }); out.push({ change: "after", version: v, at: e.at, entity: e.interface, key: k, value: b }); } });
+        else out.push({ change: "appeared", version: v, at: e.at, entity: e.interface, key: "counts", value: `promised ${e.detail.promised ?? ""} loaded ${e.detail.loaded ?? ""}` });
       }
     } else if (v > lo) {
-      out.push({ change_type: "insert", commit_version: v, commit_timestamp: e.at, entity: e.kind === "correction" ? `correction ${e.subkind || ""}`.trim() : e.kind, key: e.file_name || (e.run_key ? String(e.run_key).split(":").slice(1).join(":") : e.kind), value: e.title });
+      out.push({ change: "appeared", version: v, at: e.at, entity: e.kind === "correction" ? `correction ${e.subkind || ""}`.trim() : e.kind, key: e.file_name || (e.run_key ? String(e.run_key).split(":").slice(1).join(":") : e.kind), value: e.title });
     }
   });
   return out;
@@ -121,23 +121,21 @@ export default function Integration360TimeTravel({ t = {}, p, date, timeline, as
         </div>) : (asOf || compare) ? <div data-time-diff="none" style={{ marginTop: 10, fontSize: 11.5, color: th.sub }}>Nothing changed between the two moments.</div> : null}
 
       {(() => {
-        // the Delta view of the same thing: versions as DESCRIBE HISTORY lists them, and table_changes between the two versions in play
+        // the version ledger: every moment numbered, and the change ledger between the two versions in play
         const versions = versionsOf(events);
         const toV = asOf ? idx : versions.length - 1;
         const fromV = compare ? lastAt(compare) : (asOf ? idx : Math.max(0, versions.length - 2));
         const feed = asOf || compare ? changeFeed(events, compare ? fromV : fromV, compare ? toV : versions.length - 1) : [];
-        const tbl = `${(p.dag_id || p.id || "").replace(/[^a-z0-9_]/gi, "_")}@${date}`;
         const lo = Math.min(fromV, compare ? toV : versions.length - 1), hi = Math.max(fromV, compare ? toV : versions.length - 1);
-        const CT = { insert: [TEAL, "#e6f4f2"], update_preimage: [RED, "#fae0e2"], update_postimage: [TEAL, "#e6f4f2"], delete: [RED, "#fae0e2"] };
+        const CT = { appeared: [BLUE, "#e3eefb"], before: [RED, "#fae0e2"], after: [TEAL, "#e6f4f2"] };
         return (
-          <div data-delta-view style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${BLUE}`, borderRadius: 10, padding: "10px 14px 12px" }}>
+          <div data-version-ledger style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${BLUE}`, borderRadius: 10, padding: "10px 14px 12px" }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}>
-              <b style={{ fontSize: 12.5, color: th.text }}>The same, the way a Delta table says it</b>
-              <span style={{ fontSize: 11, color: th.sub }}>every moment is a version; standing at a moment is VERSION AS OF; comparing two is table_changes between them, with the pre-image and post-image of each value that moved</span>
+              <b style={{ fontSize: 12.5, color: th.text }}>Version ledger</b>
+              <span style={{ fontSize: 11, color: th.sub }}>every moment the date was seen is a version of the date; you are standing at version {asOf ? idx : versions.length - 1} ({when(at)}){asOf || compare ? `, compared with version ${lo === (asOf ? idx : versions.length - 1) ? hi : lo}` : ""}; click a version to stand there</span>
             </div>
-            <pre data-delta-sql style={{ margin: "0 0 8px", padding: "8px 10px", background: "#0f172a", color: "#e2e8f0", borderRadius: 8, fontFamily: MONO, fontSize: 11, lineHeight: 1.5, overflowX: "auto" }}>{`DESCRIBE HISTORY ${tbl};\nSELECT * FROM ${tbl} VERSION AS OF ${asOf ? idx : versions.length - 1};     -- ${when(at)}${asOf || compare ? `\nSELECT * FROM table_changes('${tbl}', ${lo}, ${hi});   -- what moved between the two versions` : ""}`}</pre>
-            <table data-delta-history style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
-              {head(["version", "timestamp", "operation", "operationParameters", "operationMetrics"])}
+            <table data-version-history style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+              {head(["Version", "When", "What happened", "On what", "Figures"])}
               <tbody>{versions.slice().reverse().map((v) => <tr key={v.version} onClick={() => onAsOf && onAsOf(v.timestamp)} style={{ cursor: "pointer", background: v.version === (asOf ? idx : versions.length - 1) ? "#f1f4f8" : (v.version === fromV && (asOf || compare)) ? "#fdf6e7" : "transparent" }}>
                 <td style={{ ...cell, fontFamily: MONO, fontWeight: 700, color: th.text }}>{v.version}</td><td style={{ ...cell, fontFamily: MONO, color: th.sub }}>{when(v.timestamp)}</td>
                 <td style={{ ...cell, fontFamily: MONO, color: v.operation === "JUDGE" ? (TONE[v.event.status] || th.text) : v.operation.startsWith("CORRECT") ? PURPLE : v.operation === "RECONCILE" ? BLUE : th.text }}>{v.operation}</td>
@@ -147,15 +145,15 @@ export default function Integration360TimeTravel({ t = {}, p, date, timeline, as
             </table>
             {(asOf || compare) && (
               <div style={{ marginTop: 10 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: th.text, marginBottom: 4 }}>table_changes · versions {lo} to {hi} · {feed.length} change rows</div>
-                {feed.length ? <table data-delta-changes style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
-                  {head(["_change_type", "_commit_version", "_commit_timestamp", "entity", "key", "value"])}
-                  <tbody>{feed.map((c, i) => { const col = CT[c.change_type] || [th.text, "#eef2f6"]; return (
-                    <tr key={i} data-change={c.change_type}>
-                      <td style={cell}><span style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 6, background: col[1], color: col[0], fontFamily: MONO }}>{c.change_type}</span></td>
-                      <td style={{ ...cell, fontFamily: MONO, color: th.text }}>{c.commit_version}</td><td style={{ ...cell, fontFamily: MONO, color: th.sub }}>{when(c.commit_timestamp)}</td>
+                <div style={{ fontSize: 12, fontWeight: 700, color: th.text, marginBottom: 4 }}>Change ledger · version {lo} to version {hi} · {feed.length} lines</div>
+                {feed.length ? <table data-change-ledger style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+                  {head(["Change", "Version", "When", "What", "Field", "Value"])}
+                  <tbody>{feed.map((c, i) => { const col = CT[c.change] || [th.text, "#eef2f6"]; return (
+                    <tr key={i} data-change={c.change}>
+                      <td style={cell}><span style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 6, background: col[1], color: col[0] }}>{c.change}</span></td>
+                      <td style={{ ...cell, fontFamily: MONO, color: th.text }}>{c.version}</td><td style={{ ...cell, fontFamily: MONO, color: th.sub }}>{when(c.at)}</td>
                       <td style={{ ...cell, fontFamily: MONO, color: th.text }}>{c.entity}</td><td style={{ ...cell, fontFamily: MONO, color: th.sub }}>{c.key}</td>
-                      <td style={{ ...cell, fontFamily: MONO, color: c.change_type === "update_preimage" ? RED : th.text }}>{c.value == null ? "null" : (typeof c.value === "number" ? n(c.value) : String(c.value))}</td>
+                      <td style={{ ...cell, fontFamily: MONO, color: c.change === "before" ? RED : th.text }}>{c.value == null ? "none" : (typeof c.value === "number" ? n(c.value) : String(c.value))}</td>
                     </tr>); })}</tbody>
                 </table> : <div style={{ fontSize: 11.5, color: th.sub }}>no change between the two versions</div>}
               </div>)}
