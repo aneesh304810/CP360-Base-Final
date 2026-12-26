@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { ROLE, USES, GOVERNS } from "./hubBusiness.js";
 import { DEVSECOPS, DEVSECOPS_SLIDE, DirectPicture, SharedPicture } from "./HubDevSecOpsSlide.jsx";
 import { CHANNELS_SLIDE, ChannelsDeck } from "./HubChannelsSlide.jsx";
+import { RUNS_SLIDE, RunsDeck } from "./HubRunsSlide.jsx";
+import { BACKFILL_SLIDE, BackfillDeck } from "./HubBackfillSlide.jsx";
 import { DOCS_SLIDES, LoaderFlow, LOADER_GUARANTEES, RegistryStates, REGISTRY_RULES, DbtLayers, ONE_ROW, CODE_GAPS } from "./HubDocsSlides.jsx";
 
 // HubSlides: the business view as a short presentation in four chapters.
@@ -279,6 +281,8 @@ export const SLIDES = [
   { key: "story", chapter: "appendix", kicker: "The story", title: "The Tower and the Hub", line: "An airport that grew one gate at a time, and the control tower that made it an airport. Every part of the picture is a part of the hub." },
   DEVSECOPS_SLIDE,
   CHANNELS_SLIDE,
+  RUNS_SLIDE,
+  BACKFILL_SLIDE,
   ...DOCS_SLIDES,
 ];
 
@@ -353,6 +357,8 @@ export default function HubSlides({ t, initial }) {
             </ol>
           </div>)}
         {S.key === "channels" && <ChannelsDeck t={t} initial={initial?.channel} />}
+        {S.key === "runs" && <RunsDeck t={t} />}
+        {S.key === "backfill" && <BackfillDeck t={t} />}
         {S.key === "doors" && (
           <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1fr", gap: 14 }}>
             <div>
