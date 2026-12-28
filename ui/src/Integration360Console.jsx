@@ -394,7 +394,7 @@ function useTimeline(p, date, asOf, compare, timelineInit, want) {
   useEffect(() => {
     if (!want || !p.dag_id || !date || timelineInit) return;
     setTl(null);
-    integration360Api.timeline(p.dag_id, date, { as_of: asOf, compare }).then(setTl).catch((e) => setTl({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+    integration360Api.timeline(p.id, date, { as_of: asOf, compare })   // by pipeline id: eleven file pipelines share one ingestion DAG, and the service resolves either.then(setTl).catch((e) => setTl({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
   }, [want, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return tl;
 }
