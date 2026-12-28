@@ -1,0 +1,80 @@
+// Rewind's drawing logic: a date's ribbon from its events, the sentence at a moment, folding same-shaped pipelines, the axis.
+import { ribbon, foldRows, sentenceAt, axisTicks, dayAxis, stateAt, monthCells, monthGrid, weekRows } from "../src/integration360Rewind.js";
+
+let BAD = 0;
+const ok = (c, m, got = "") => { console.log((c ? "ok   " : "FAIL ") + m + (c ? "" : `  -> ${String(got).slice(0, 220)}`)); if (!c) BAD += 1; };
+
+const BD = "2026-12-23";
+const ex = { window_from: "2026-12-24T02:00:00", ingestion_at: "2026-12-24T07:10:00", schedule: "10 7 * * 1-5", due: "2026-12-24T12:00:00", live: true };
+// the Dec 23 story: four of five files land, the run loads them, the verdict waits then goes red at the cutoff, the fifth file is re-sent, a manual run, a late verdict
+const pos = { pipeline_id: "file-pos", name: "End-of-day positions", channel: "file", live: true, domain: "Accounting", business_date: BD, expected: ex,
+  interfaces: ["EOD_POSITIONS", "EODPOSVALAGGR", "EODCHANGEDPOSITIONS", "EODPOSITIONSSUPPLEMENTAL", "FXFORWARD"],
+  events: [
+    { at: "2026-12-24T02:40:00", kind: "file", status: "RECEIVED", interface: "EODPOSVALAGGR", title: "EODPOSVALAGGR: file received" },
+    { at: "2026-12-24T02:41:00", kind: "file", status: "RECEIVED", interface: "EODCHANGEDPOSITIONS", title: "x" },
+    { at: "2026-12-24T02:41:30", kind: "file", status: "RECEIVED", interface: "EODPOSITIONSSUPPLEMENTAL", title: "x" },
+    { at: "2026-12-24T02:42:00", kind: "file", status: "RECEIVED", interface: "FXFORWARD", title: "x" },
+    { at: "2026-12-24T07:10:00", kind: "run", status: "success", run_key: "r1", title: "run scheduled success" },
+    { at: "2026-12-24T07:16:00", kind: "file", status: "LOADED", interface: "EODPOSVALAGGR", title: "x" },
+    { at: "2026-12-24T07:16:10", kind: "file", status: "LOADED", interface: "EODCHANGEDPOSITIONS", title: "x" },
+    { at: "2026-12-24T07:16:20", kind: "file", status: "LOADED", interface: "EODPOSITIONSSUPPLEMENTAL", title: "x" },
+    { at: "2026-12-24T07:16:30", kind: "file", status: "LOADED", interface: "FXFORWARD", title: "x" },
+    { at: "2026-12-24T10:00:00", kind: "verdict", status: "amber", title: "verdict amber", detail: { reason: "waiting for 1 file: EOD_POSITIONS", completeness: "partial" } },
+    { at: "2026-12-24T12:00:00", kind: "verdict", status: "red", title: "verdict red", detail: { reason: "1 file not arrived: EOD_POSITIONS", completeness: "partial" } },
+    { at: "2026-12-24T14:40:00", kind: "file", status: "RECEIVED", interface: "EOD_POSITIONS", title: "EOD_POSITIONS: file received (retry 1)" },
+    { at: "2026-12-24T14:52:00", kind: "run", status: "success", run_key: "r2", title: "run manual success" },
+    { at: "2026-12-24T14:55:00", kind: "correction", subkind: "late_file", file_name: "EOD_POSITIONS", title: "EOD_POSITIONS: was absent, now ARCHIVED" },
+    { at: "2026-12-24T14:58:00", kind: "file", status: "LOADED", interface: "EOD_POSITIONS", title: "x" },
+    { at: "2026-12-24T15:20:00", kind: "verdict", status: "amber", title: "verdict amber", detail: { reason: "complete 2h55m late; 12 rows held", timeliness: "late", held_rows: 12 } },
+    { at: "2026-12-24T16:30:00", kind: "note", title: "SFTP outage at the sender" }] };
+const cash = { pipeline_id: "file-cash", name: "Cash balances", channel: "file", live: true, domain: "Accounting", business_date: BD, expected: ex, interfaces: ["RECCASHACTIVITIES"],
+  events: [{ at: "2026-12-24T02:50:00", kind: "file", status: "RECEIVED", interface: "RECCASHACTIVITIES", title: "x" }, { at: "2026-12-24T07:16:00", kind: "file", status: "LOADED", interface: "RECCASHACTIVITIES", title: "x" }, { at: "2026-12-24T15:20:00", kind: "verdict", status: "green", title: "verdict green", detail: { timeliness: "on_time" } }] };
+const fee = { ...cash, pipeline_id: "file-fee", name: "Fee accrual", interfaces: ["FEECOMPUTATION"], events: cash.events.map((e) => ({ ...e, interface: "FEECOMPUTATION" })) };
+const evt = { pipeline_id: "evt-txn", name: "Intraday transactions", channel: "event", live: false, events: [], expected: { live: false } };
+const tl = { business_date: BD, moments: [...new Set([...pos.events, ...cash.events].map((e) => e.at))].sort(), pipelines: [pos, cash, fee, evt], axis: { from: ex.window_from, to: "2026-12-24T16:30:00" } };
+const today = "2026-12-28T12:00:00";
+
+const axis = dayAxis(tl, today);
+ok(axis.from === ex.window_from && axis.to === "2026-12-24T16:30:00", "the day axis runs from the delivery window to the last thing seen", JSON.stringify(axis));
+const r = ribbon(pos, axis, today);
+const labels = r.segs.map((s) => `${s.tone}:${s.label}`);
+ok(labels[0] === "waiting:waiting for 5 files" && labels.includes("landed:4 of 5 landed") && labels.includes("loading:loaded 4 of 5") && labels.includes("waiting:waiting for 1 file: EOD_POSITIONS") && labels.includes("failed:1 file not arrived: EOD_POSITIONS"),
+  "the ribbon reads the night: waiting, 4 of 5 landed, loaded 4 of 5, waiting for the fifth, not arrived at the cutoff", labels.join(" | "));
+ok(labels[labels.length - 1] === "waiting:complete · late · 12 rows held" === false && labels[labels.length - 1].startsWith("waiting:waiting · complete 2h55m late") && r.marks.length === 2 && r.marks[0].kind === "correction" && r.marks[1].kind === "note",
+  "the late completion ends the ribbon amber with its reason; the correction and the note are markers, not stretches", labels[labels.length - 1]);
+ok(r.segs.every((s, i) => i === 0 || s.from >= r.segs[i - 1].to) && r.segs[0].from === axis.from && r.segs[r.segs.length - 1].to === axis.to, "the stretches tile the axis without gaps or overlaps");
+const atCutoff = stateAt(pos, "2026-12-24T12:00:00");
+ok(atCutoff.tone === "failed" && atCutoff.landed.size === 4 && !atCutoff.landed.has("EOD_POSITIONS") && atCutoff.verdict === "red", "the state at the cutoff: red, four landed, EOD_POSITIONS missing");
+const sent = sentenceAt(tl.pipelines, "2026-12-24T12:00:00", BD, ex);
+ok(/^At 12:00 on 24 Dec: 0 of 3 pipelines complete\. End-of-day positions 1 file not arrived: EOD_POSITIONS\. 2 still in flight: Cash balances \(RECCASHACTIVITIES loaded\), Fee accrual \(FEECOMPUTATION loaded\)\.$/.test(sent),
+  "the sentence at the cutoff names who failed and who is still in flight, in words", sent);
+const early = sentenceAt(tl.pipelines, "2026-12-24T01:00:00", BD, ex);
+ok(/nothing had happened yet for 2026-12-23\. Files start landing at 02:00\. The cutoff is 12:00 on 24 Dec\./.test(early), "before anything happens the sentence says what is due and when", early);
+const later = sentenceAt(tl.pipelines, "2026-12-24T16:30:00", BD, ex);
+ok(/2 of 3 pipelines complete\. End-of-day positions waiting · complete 2h55m late; 12 rows held\./.test(later), "at the end the sentence says who completed and what is still open", later);
+const folded = foldRows([cash, fee, pos].map((p) => ({ ...p, ...ribbon(p, axis, today) })));
+ok(folded.length === 2 && folded[0].members.length === 2 && folded[0].members.map((m) => m.pipeline_id).join() === "file-cash,file-fee" && folded[1].members.length === 1, "pipelines with the same shape fold into one row; the odd one stands alone", folded.map((f) => f.members.length).join());
+const ticks = axisTicks(tl, today).map((k) => k.word);
+ok(ticks.join(",") === "files start landing,ingestion run,first judged,correction,cutoff".split(",").sort((a, b) => 0).join(",") || (ticks.includes("files start landing") && ticks.includes("ingestion run") && ticks.includes("cutoff") && ticks.includes("correction") && !ticks.includes("first run") && !ticks.includes("now")),
+  "the ticks: the planned window, run and cutoff, plus the observed correction; the scheduled run is not repeated as first run; no now tick on a past day", ticks.join(","));
+const todayTl = { business_date: "2026-12-28", moments: [], pipelines: [{ ...cash, business_date: "2026-12-28", events: [], expected: { window_from: "2026-12-29T02:00:00", due: "2026-12-29T12:00:00", live: true } }], axis: { from: "2026-12-29T02:00:00", to: "2026-12-29T12:00:00" } };
+const nowTicks = axisTicks(todayTl, "2026-12-29T03:46:00");
+const ax2 = dayAxis(todayTl, "2026-12-29T03:46:00");
+const r2 = ribbon(todayTl.pipelines[0], ax2, "2026-12-29T03:46:00");
+ok(nowTicks.some((k) => k.now) && ax2.to === "2026-12-29T12:00:00" && r2.segs.map((s) => s.tone).join() === "waiting,planned" && r2.segs[1].label === "due 12:00",
+  "tonight: waiting from the window up to now, then the planned stretch to the cutoff", r2.segs.map((s) => `${s.tone}:${s.label}`).join("|"));
+// the month: the days as they closed, from the history
+const hist = { "file-cash": [{ business_date: "2026-12-23", status: "amber", reason: "complete 2h55m late; 12 rows held", illustrative: false, closed: "15:20" }, { business_date: "2026-12-22", status: "green", illustrative: false, closed: "02:40" }],
+  "file-pos": [{ business_date: "2026-12-23", status: "green", illustrative: false, closed: "02:41" }, { business_date: "2026-12-22", status: "green", illustrative: false, closed: "02:38" }] };
+const cal = { days: [{ date: "2026-12-22", kind: "business" }, { date: "2026-12-23", kind: "business" }, { date: "2026-12-25", kind: "holiday" }, { date: "2026-12-26", kind: "weekend" }] };
+const cells = monthCells(["2026-12-22", "2026-12-23", "2026-12-25", "2026-12-26", "2026-12-28", "2026-12-29"], hist, [{ business_date: "2026-12-22", kind: "restated", detected_at: "2026-12-27T04:00:00" }], cal, "2026-12-28T12:00:00", [{ id: "file-cash", live: true }, { id: "file-pos", live: true }, { id: "evt-txn", live: false }]);
+const by = Object.fromEntries(cells.map((c) => [c.date, c]));
+ok(by["2026-12-22"].status === "green" && by["2026-12-22"].story === "closed 02:40" && by["2026-12-22"].rewritten === 1 && by["2026-12-23"].status === "amber" && /12 rows held/.test(by["2026-12-23"].story) && !by["2026-12-23"].rewritten,
+  "a day closes with the worst verdict and its reason; a day restated days later is marked rewritten", JSON.stringify(by["2026-12-22"]));
+ok(by["2026-12-25"].status === "off" && by["2026-12-25"].kind === "holiday" && by["2026-12-26"].status === "off" && by["2026-12-28"].status === "today" && by["2026-12-29"].status === "future", "holiday, weekend, today and the future are told apart");
+ok(monthGrid("2026-12").length === 5 && monthGrid("2026-12")[0][1] === "2026-12-01" && monthGrid("2026-12")[0][0] === null && monthGrid("2026-12")[4][3] === "2026-12-31", "the month grid starts on Monday and pads the ends");
+const wk = weekRows({ dates: [{ business_date: BD, kind: "business", moments: tl.moments, pipelines: [pos, cash, evt], axis: tl.axis }, { business_date: "2026-12-24", kind: "business", moments: [], pipelines: [cash] }, { business_date: "2026-12-25", kind: "holiday", pipelines: [] }] }, today);
+ok(wk.dates.length === 3 && wk.rows.length === 3 && wk.rows.find((x) => x.pipeline_id === "file-pos").cells[BD].state.tone === "waiting" && wk.rows.find((x) => x.pipeline_id === "file-cash").cells["2026-12-24"].segs.length >= 1,
+  "the week folds the range into one row per pipeline with a cell per business date", JSON.stringify(wk.dates));
+
+if (BAD) { console.log(`${BAD} assertion(s) failed`); process.exit(1); } else console.log("all rewind tests pass");
