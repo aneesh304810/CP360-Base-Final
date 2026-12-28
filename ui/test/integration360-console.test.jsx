@@ -350,3 +350,30 @@ ok(/data-record="verdict-2026-11-27"/.test(liveAmber) && /waiting for 1 file/.te
 const waitingFiles = { "swp_positions_processing:2026-11-27": { business_date: "2026-11-27", rows: [{ interface: "EOD_POSITIONS", status: "NOT ARRIVED", ok: null }, { interface: "TAXLOTS", status: "ARCHIVED", promised: 10, loaded: 10, load_gap: 0, ok: true }], exceptions: [] } };
 const waitRun = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-pos", d: "2026-11-27" }, history: amberHist, files: waitingFiles }} />);
 ok(/data-recon="EOD_POSITIONS"/.test(waitRun) && /NOT ARRIVED/.test(waitRun) && /1 not arrived yet/.test(waitRun) && !/with a gap/.test(waitRun), "the files panel lists the interface that has not arrived, amber, not as a gap");
+
+console.log("-- channels in development stay demo; the attention list follows the channel filter");
+{
+  const dates = businessDates(44, new Date(`${TODAY}T12:00:00Z`));
+  // the service answers "none" for the event, api and outbound pipelines (they are not live) and a real waiting row for positions
+  const liveHist = { days: 44, dags: {
+    "file-pos": [{ business_date: TODAY, status: "amber", state: null, reason: "waiting for 5 files: EOD_POSITIONS, EODPOSVALAGGR", completeness: "partial" }],
+    "evt-txn": dates.map((bd) => ({ business_date: bd, status: "none", state: null, reason: "channel not live yet: in development" })),
+    "api-status": dates.map((bd) => ({ business_date: bd, status: "none", state: null, reason: "channel not live yet: in development" })),
+  } };
+  const m = mergeHistory(dates, liveHist);
+  ok(m["file-pos"][43].illustrative === false && /waiting for 5 files/.test(m["file-pos"][43].reason), "a live file pipeline shows the service's row");
+  ok(m["evt-txn"].every((r) => r.illustrative) && m["api-status"].every((r) => r.illustrative) && m["evt-txn"][43].status !== "none", "a pipeline whose channel is in development keeps its demo history whatever the service says");
+  ok(PIPELINES.filter((p) => p.live === false).map((p) => p.channel).every((c) => c !== "file") && PIPELINES.filter((p) => p.channel !== "file").every((p) => p.live === false), "every non-file pipeline is marked not live; no file pipeline is");
+  const base = { today: TODAY, live: { pipelines: [] }, history: liveHist, health: { ok: true, sources: {} }, findings: {}, collection: null };
+  const all = renderToStaticMarkup(<Integration360Console t={t} initial={{ ...base, query: {} }} />);
+  const evt = renderToStaticMarkup(<Integration360Console t={t} initial={{ ...base, query: { ch: "event" } }} />);
+  const api = renderToStaticMarkup(<Integration360Console t={t} initial={{ ...base, query: { ch: "api" } }} />);
+  const attn = (h) => h.slice(h.indexOf("data-attention"), h.indexOf("data-board"));
+  ok(/waiting for 5 files/.test(attn(all)) && /End-of-day positions/.test(attn(all)), "unfiltered: the positions date is in the attention list");
+  ok(!/waiting for 5 files/.test(attn(evt)) && !/End-of-day positions/.test(attn(evt)) && /Intraday transactions/.test(attn(evt)) && /DEMO/.test(attn(evt)), "Events: only event pipelines in the attention list, marked DEMO; no inbound file item");
+  ok(!/End-of-day positions/.test(attn(api)) && /Loader status callback/.test(attn(api)), "APIs: only api pipelines in the attention list");
+  const grid = (h) => h.slice(h.indexOf("data-grid"));
+  ok(!/End-of-day positions/.test(grid(evt)) && /Intraday transactions/.test(grid(evt)) && /Account changes/.test(grid(evt)) && !/Cash balances/.test(grid(evt)), "Events: the grid shows only the two event pipelines");
+  ok((grid(evt).match(/data-demo="true"/g) || []).length > 0 && /demo: channel in development/.test(evt), "demo cells are marked and the legend says what demo means");
+  ok(!/data-demo="true"/.test(grid(renderToStaticMarkup(<Integration360Console t={t} initial={{ ...base, query: { ch: "file" } }} />))), "Inbound files: no demo cell");
+}

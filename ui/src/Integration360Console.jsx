@@ -20,7 +20,7 @@ import { businessDates, mergeHistory, kpis, attention, dayBoard, searchAll, grid
 
 const NAVY = "#10193b", TEAL = "#0e8f7e", RED = "#cc3344", AMBER = "#e0a13d", MUTE = "#5c7c94", BLUE = "#1168bd", MONO = "ui-monospace, Menlo, monospace";
 const theme = (t) => ({ border: t.border || "#d9dee3", sub: t.sub || "#4a5560", text: t.text || "#1a1a1a", panel: t.panel || "#fff", bg: t.bg || "#f4f6f8" });
-const CELL = { green: TEAL, amber: AMBER, red: RED, planned: "#e3e8ef", none: "#e3e8ef" };
+const CELL = { green: TEAL, amber: AMBER, red: RED, planned: "#e3e8ef", none: "#e3e8ef", demo: "#c9d3df" };
 
 const hashNow = () => (typeof window !== "undefined" ? window.location.hash : "#guardrails");
 
@@ -162,7 +162,8 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
     integration360Api.filesSummary(fdays, end).then(setFilesSummary).catch((e) => setFilesSummary({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
   }, [view, fdays, end]); // eslint-disable-line react-hooks/exhaustive-deps
   const k = kpis(hist, dates);
-  const att = attention(hist, dates, 12);
+  // the attention list follows the channel and domain filters, as the grid does
+  const att = attention(hist, dates, 60).filter((x) => (!q.ch || x.p.channel === q.ch) && (!q.dom || x.p.domain === q.dom)).slice(0, 12);
   const board = dayBoard(hist, end);
   const rows = gridRows(hist, dates).filter((r) => (!q.ch || r.p.channel === q.ch) && (!q.dom || r.p.domain === q.dom));
   const results = q.q ? searchAll(q.q, hist, allDates) : null;
@@ -246,7 +247,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
           {att.map(({ p: pp, r, reason }) => (
             <div key={pp.id + r.business_date} role="link" tabIndex={0} onClick={() => go({ p: pp.id, d: r.business_date })} style={{ display: "grid", gridTemplateColumns: "10px 1fr auto", gap: 10, alignItems: "start", padding: "9px 14px", borderBottom: `1px solid ${th.border}`, cursor: "pointer" }}>
               <span style={{ marginTop: 4 }}><Dot status={r.status} /></span>
-              <span><b style={{ fontSize: 12.5, color: th.text }}>{pp.name}</b> <span style={{ fontSize: 10.5, color: th.sub }}>{CHANNELS[pp.channel].name} · {pp.domain}</span><div style={{ fontSize: 11.5, color: th.sub, marginTop: 2 }}>{reason}</div></span>
+              <span><b style={{ fontSize: 12.5, color: th.text }}>{pp.name}</b> <span style={{ fontSize: 10.5, color: th.sub }}>{CHANNELS[pp.channel].name} · {pp.domain}</span>{pp.live === false && <span data-demo-item style={{ marginLeft: 6, fontSize: 9, fontWeight: 800, letterSpacing: 0.5, padding: "1px 6px", borderRadius: 999, background: "#eef2f7", color: MUTE }}>DEMO</span>}<div style={{ fontSize: 11.5, color: th.sub, marginTop: 2 }}>{reason}</div></span>
               <span style={{ fontFamily: MONO, fontSize: 11, color: th.sub }}>{fmtDay(r.business_date)}</span>
             </div>))}
         </div>
@@ -265,7 +266,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
 
       <div data-grid style={{ marginTop: 12, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${th.border}`, flexWrap: "wrap" }}><b style={{ fontSize: 12.5, color: th.text }}>Every pipeline, every business date</b><span style={{ fontSize: 11, color: th.sub }}>click a cell to open that run, a name to open the pipeline</span>
-          <span style={{ marginLeft: "auto", display: "flex", gap: 12, fontSize: 10.5, color: th.sub }}>{[["green", "healthy"], ["amber", "warning or late"], ["red", "failed"], ["none", "no run"]].map(([s, w]) => <span key={s}><span style={{ display: "inline-block", width: 9, height: 9, borderRadius: 9, background: CELL[s], verticalAlign: -1, marginRight: 4 }} />{w}</span>)}</span></div>
+          <span style={{ marginLeft: "auto", display: "flex", gap: 12, fontSize: 10.5, color: th.sub }}>{[["green", "healthy"], ["amber", "warning or late"], ["red", "failed"], ["none", "no run"], ["demo", "demo: channel in development"]].map(([s, w]) => <span key={s}><span style={{ display: "inline-block", width: 9, height: 9, borderRadius: 9, background: CELL[s], verticalAlign: -1, marginRight: 4 }} />{w}</span>)}</span></div>
         <div style={{ overflowX: "auto" }}>
           <div style={{ minWidth: 820, padding: "6px 14px 12px", display: "grid", gridTemplateColumns: "230px 1fr" }}>
             <div />
@@ -274,7 +275,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, live, health,
               <React.Fragment key={pp.id}>
                 <div role="link" tabIndex={0} onClick={() => go({ p: pp.id })} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderTop: `1px solid ${th.bg}`, cursor: "pointer", fontSize: 12 }}><span style={{ fontSize: 9.5, fontWeight: 700, color: th.sub, width: 56 }}>{CHANNELS[pp.channel].name.replace("Inbound Files", "File").replace("Outbound File", "Out")}</span><span style={{ fontWeight: 600, color: th.text }}>{pp.name}</span></div>
                 <div style={{ display: "grid", gridTemplateColumns: `repeat(${dates.length}, minmax(0,1fr))`, gap: 3, alignItems: "center", borderTop: `1px solid ${th.bg}` }}>
-                  {cells.map((c) => <span key={c.business_date} role="link" tabIndex={0} title={`${pp.name} · ${c.business_date} · ${STATUS_WORD[c.status] || "no run"}`} onClick={() => c.status !== "none" && c.status !== "planned" && go({ p: pp.id, d: c.business_date })} data-cell={c.status} style={{ display: "block", height: 16, borderRadius: 4, background: CELL[c.status] || CELL.none, cursor: c.status === "none" || c.status === "planned" ? "default" : "pointer" }} />)}
+                  {cells.map((c) => <span key={c.business_date} role="link" tabIndex={0} title={`${pp.name} · ${c.business_date} · ${STATUS_WORD[c.status] || "no run"}${pp.live === false ? " · demo" : ""}`} onClick={() => c.status !== "none" && c.status !== "planned" && go({ p: pp.id, d: c.business_date })} data-cell={c.status} data-demo={pp.live === false ? "true" : undefined} style={{ display: "block", height: 16, borderRadius: 4, background: CELL[c.status] || CELL.none, opacity: pp.live === false ? 0.45 : 1, cursor: c.status === "none" || c.status === "planned" ? "default" : "pointer" }} />)}
                 </div>
               </React.Fragment>))}
           </div>
