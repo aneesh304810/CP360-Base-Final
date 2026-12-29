@@ -122,6 +122,17 @@ export function CollectionBanner({ th, collection }) {
     </div>);
 }
 
+// Rewind's answers are kept for a few minutes: switching Day, Week and Month, or stepping back to a date already seen, re-reads nothing
+const REWIND_KEEP_MS = 4 * 60 * 1000;
+const rewindKept = new Map();
+function remembered(key, fetcher) {
+  const hit = rewindKept.get(key);
+  if (hit && Date.now() - hit.at < REWIND_KEEP_MS) return hit.value;
+  const value = fetcher().then((v) => { if (v && v.error) rewindKept.delete(key); return v; }, (e) => { rewindKept.delete(key); throw e; });
+  rewindKept.set(key, { at: Date.now(), value });
+  return value;
+}
+
 /* ------------------------------------------------------------------ level 1: dashboard */
 function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipelines, live, health, collection, go, crumbs, filesInit, reconcileInit, reconInit, rulesInit, timelinesInit, rangeInit, calendarInit, correctionsInit }) {
   const [text, setText] = useState(q.q || "");
@@ -133,7 +144,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
   useEffect(() => {
     if (view !== "time" || period !== "day" || timelinesInit !== undefined) return;
     setTimelinesAll(null);
-    integration360Api.timelines(end).then(setTimelinesAll).catch((e) => setTimelinesAll({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+    remembered(`day:${end}`, () => integration360Api.timelines(end)).then(setTimelinesAll).catch((e) => setTimelinesAll({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
   }, [view, period, end]); // eslint-disable-line react-hooks/exhaustive-deps
   // the week: the timelines of the five business dates to `end`; the month: the calendar and the corrections that rewrote a day
   const [rangeAll, setRangeAll] = useState(rangeInit === undefined ? null : rangeInit);
@@ -142,13 +153,13 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
   useEffect(() => {
     if (view !== "time" || period !== "week" || rangeInit !== undefined) return;
     setRangeAll(null);
-    integration360Api.timelinesRange(end, 5).then(setRangeAll).catch((e) => setRangeAll({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+    remembered(`week:${end}`, () => integration360Api.timelinesRange(end, 5)).then(setRangeAll).catch((e) => setRangeAll({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
   }, [view, period, end]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (view !== "time" || period !== "month") return;
     const m = end.slice(0, 7);
-    if (calendarInit === undefined) integration360Api.calendar(`${m}-01`, `${m}-${new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate()}`).then(setCalendarAll).catch(() => setCalendarAll(null));
-    if (correctionsInit === undefined) integration360Api.corrections(null, null, 62).then((r) => setCorrectionsTime(r.corrections || [])).catch(() => setCorrectionsTime([]));
+    if (calendarInit === undefined) remembered(`cal:${m}`, () => integration360Api.calendar(`${m}-01`, `${m}-${new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate()}`)).then(setCalendarAll).catch(() => setCalendarAll(null));
+    if (correctionsInit === undefined) remembered("corr:62", () => integration360Api.corrections(null, null, 62)).then((r) => setCorrectionsTime(r.corrections || [])).catch(() => setCorrectionsTime([]));
   }, [view, period, end]); // eslint-disable-line react-hooks/exhaustive-deps
   // the Reconcile view: every correction in the window, all pipelines
   const rdays = Number(q.rdays) || 31;

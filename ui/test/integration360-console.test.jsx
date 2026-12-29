@@ -270,8 +270,8 @@ tlAll.pipelines.forEach((p) => { p.live = true; p.domain = "Accounting"; p.inter
 tlAll.pipelines[2].expected = { live: true };   // the fee pipeline: nothing seen and nothing planned
 tlAll.pipelines.push({ pipeline_id: "evt-txn", dag_id: "swp_transactions_events", name: "Intraday transactions", channel: "event", live: false, events: [], now: { verdict: null, counts: [] }, as_of: null, diff: null, expected: { live: false } });
 tlAll.axis = { from: "2026-11-27T02:00:00", to: "2026-11-28T09:30:00" }; tlAll.day_kind = "business";
-const tta = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "time", period: "day", as_of: "2026-11-27T06:00:00" }, timelines: tlAll }} />);
-ok(/data-rewind="day"/.test(tta) && /data-rewind-sentence/.test(tta) && /At 06:00 on 27 Nov: 1 of 3 pipelines complete/.test(tta) && /Cash balances RECCASHACTIVITIES quarantined: TRAILER_COUNT_MISMATCH/.test(tta) && !/data-grid/.test(tta),
+const tta = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-28T12:00:00Z", query: { view: "time", period: "day", as_of: "2026-11-27T06:00:00" }, timelines: tlAll }} />);
+ok(/data-rewind="day"/.test(tta) && /data-rewind-sentence/.test(tta) && /At 06:00 on 27 Nov: 1 of 3 complete, 1 failed or not arrived\./.test(tta) && /Failed: Cash balances \(RECCASHACTIVITIES quarantined: TRAILER_COUNT_MISMATCH\)/.test(tta) && !/data-grid/.test(tta),
   "Rewind, Day: a sentence says what the estate looked like at the chosen moment, in words", tta.slice(0, 300));
 ok(/data-tick="files start landing"/.test(tta) && /data-tick="ingestion run"/.test(tta) && /data-tick="cutoff"/.test(tta) && /data-rewind-knob/.test(tta) && /06:00 on 27 Nov/.test(tta),
   "the axis names the planned moments of the night: files start landing, the ingestion run, the cutoff; the knob stands at the moment");
@@ -286,7 +286,7 @@ const range = { to: "2026-11-27", days: 3, dates: [
   { business_date: "2026-11-25", kind: "business", moments: ["2026-11-25T04:00:00", "2026-11-25T06:00:00"], axis: { from: "2026-11-25T02:00:00", to: "2026-11-25T11:30:00" }, pipelines: [{ ...tlAll.pipelines[1], business_date: "2026-11-25", events: [{ at: "2026-11-25T04:00:00", kind: "file", status: "RECEIVED", interface: "EOD_POSITIONS", title: "landed" }, { at: "2026-11-25T06:00:00", kind: "verdict", status: "green", title: "verdict green", detail: { timeliness: "on_time" } }] }] },
   { business_date: "2026-11-26", kind: "holiday", moments: [], pipelines: [] },
   { business_date: "2026-11-27", kind: "business", moments: tlAll.moments, axis: tlAll.axis, pipelines: tlAll.pipelines }] };
-const ttw = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "time", period: "week" }, range }} />);
+const ttw = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-28T12:00:00Z", query: { view: "time", period: "week" }, range }} />);
 ok(/data-rewind="week"/.test(ttw) && /data-week-day="holiday"/.test(ttw) && /26 Nov · holiday/.test(ttw) && /data-week-cell="holiday"/.test(ttw) && /data-week-row="file-cash"/.test(ttw) && /data-week-row="file-pos"/.test(ttw) && !/data-week-row="evt-txn"/.test(ttw),
   "Rewind, Week: a column per business date, the holiday hatched, a row per live pipeline", ttw.slice(0, 300));
 ok(/data-week-cell="complete"/.test(ttw) && /data-week-cell="waiting"/.test(ttw) && /No night went red this week/.test(ttw), "the week's cells carry the night's final state and the story says whether a night went red");

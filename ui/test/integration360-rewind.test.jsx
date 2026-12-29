@@ -1,5 +1,5 @@
 // Rewind's drawing logic: a date's ribbon from its events, the sentence at a moment, folding same-shaped pipelines, the axis.
-import { ribbon, foldRows, sentenceAt, axisTicks, dayAxis, stateAt, monthCells, monthGrid, weekRows } from "../src/integration360Rewind.js";
+import { ribbon, groupRows, sentenceAt, axisTicks, dayAxis, stateAt, monthCells, monthGrid, weekRows, utcToZone, zoneToUtc, zoned, zoneName } from "../src/integration360Rewind.js";
 
 let BAD = 0;
 const ok = (c, m, got = "") => { console.log((c ? "ok   " : "FAIL ") + m + (c ? "" : `  -> ${String(got).slice(0, 220)}`)); if (!c) BAD += 1; };
@@ -46,20 +46,45 @@ ok(r.segs.every((s, i) => i === 0 || s.from >= r.segs[i - 1].to) && r.segs[0].fr
 const atCutoff = stateAt(pos, "2026-12-24T12:00:00");
 ok(atCutoff.tone === "failed" && atCutoff.landed.size === 4 && !atCutoff.landed.has("EOD_POSITIONS") && atCutoff.verdict === "red", "the state at the cutoff: red, four landed, EOD_POSITIONS missing");
 const sent = sentenceAt(tl.pipelines, "2026-12-24T12:00:00", BD, ex);
-ok(/^At 12:00 on 24 Dec: 0 of 3 pipelines complete\. End-of-day positions 1 file not arrived: EOD_POSITIONS\. 2 still in flight: Cash balances \(RECCASHACTIVITIES loaded\), Fee accrual \(FEECOMPUTATION loaded\)\.$/.test(sent),
-  "the sentence at the cutoff names who failed and who is still in flight, in words", sent);
+ok(/^At 12:00 on 24 Dec: 0 of 3 complete, 1 failed or not arrived, 2 in flight\. Failed: End-of-day positions \(1 file not arrived: EOD_POSITIONS\)\.$/.test(sent),
+  "the sentence at the cutoff: the counts first, then who failed and why", sent);
 const early = sentenceAt(tl.pipelines, "2026-12-24T01:00:00", BD, ex);
 ok(/nothing had happened yet for 2026-12-23\. Files start landing at 02:00\. The cutoff is 12:00 on 24 Dec\./.test(early), "before anything happens the sentence says what is due and when", early);
 const later = sentenceAt(tl.pipelines, "2026-12-24T16:30:00", BD, ex);
-ok(/2 of 3 pipelines complete\. End-of-day positions waiting · complete 2h55m late; 12 rows held\./.test(later), "at the end the sentence says who completed and what is still open", later);
-const folded = foldRows([cash, fee, pos].map((p) => ({ ...p, ...ribbon(p, axis, today) })));
-ok(folded.length === 2 && folded[0].members.length === 2 && folded[0].members.map((m) => m.pipeline_id).join() === "file-cash,file-fee" && folded[1].members.length === 1, "pipelines with the same shape fold into one row; the odd one stands alone", folded.map((f) => f.members.length).join());
-const ticks = axisTicks(tl, today).map((k) => k.word);
+ok(/2 of 3 complete, 1 in flight\. In flight: End-of-day positions \(waiting · complete 2h55m late; 12 rows held\)\./.test(later), "at the end the sentence says who completed and what is still open", later);
+// rows are never folded: grouped by domain, the worst final state first
+const groups = groupRows([cash, fee, pos].map((p) => ({ ...p, ...ribbon(p, axis, today) })));
+ok(groups.length === 1 && groups[0].domain === "Accounting" && groups[0].rows.map((r) => r.pipeline_id).join() === "file-pos,file-cash,file-fee", "rows group by domain, the pipeline still open first, then by name", groups.map((g) => g.domain + ":" + g.rows.map((r) => r.pipeline_id)).join("|"));
+// a verdict reason written for another pipeline on the same DAG (it names files this one never expected) is restated from its own files
+const stale = { ...cash, events: [cash.events[0], { at: "2026-12-24T10:00:00", kind: "verdict", status: "amber", title: "v", detail: { reason: "waiting for 5 files: PAIDTO, PARTYOPTIONALFIELDS, ROLEDETAIL, USER_DETAIL, USER_TEAM_ROLE_DETAIL" } }] };
+const staleFee = { ...fee, events: [{ at: "2026-12-24T10:00:00", kind: "verdict", status: "red", title: "v", detail: { reason: "5 files not arrived: PAIDTO, PARTYOPTIONALFIELDS, ROLEDETAIL, USER_DETAIL, USER_TEAM_ROLE_DETAIL" } }] };
+ok(stateAt(stale, "2026-12-24T10:00:00").label === "loaded 0 of 1 · waiting",
+  "a stale reason naming another pipeline's files is replaced by this pipeline's own standing (landed, not yet loaded)", stateAt(stale, "2026-12-24T10:00:00").label);
+ok(stateAt(staleFee, "2026-12-24T10:00:00").label === "1 file not arrived: FEECOMPUTATION", "a red reason naming another pipeline's files is restated from this one's own missing file", stateAt(staleFee, "2026-12-24T10:00:00").label);
+// what came days later (a re-judging on a later collection) does not stretch the night: it is counted as later
+const rejudged = { ...pos, events: [...pos.events, { at: "2026-12-28T22:45:00", kind: "verdict", status: "red", title: "v", detail: { reason: "1 file not arrived: EOD_POSITIONS" } }, { at: "2026-12-28T22:46:00", kind: "correction", subkind: "late_file", title: "c" }] };
+const tlR = { ...tl, moments: [...tl.moments, "2026-12-28T22:45:00", "2026-12-28T22:46:00"], pipelines: [rejudged, cash] };
+const axR = dayAxis(tlR, today);
+const rR = ribbon(rejudged, axR, today);
+ok(axR.from === ex.window_from && axR.to === "2026-12-24T16:30:00" && rR.later.length === 2 && rR.later[0].kind === "verdict" && rR.segs[rR.segs.length - 1].to === axR.to,
+  "the axis stays the night; the re-judging four days later is counted as later, not drawn", JSON.stringify(axR) + " later=" + rR.later.length);
+ok(!axisTicks(tlR, today, axR).some((k) => k.word === "correction") && axisTicks(tl, today, axis).some((k) => k.word === "correction"), "a correction tick is drawn only when it falls inside the night");
+const crowded = axisTicks({ ...tl, pipelines: [{ ...pos, expected: { ...ex, ingestion_at: "2026-12-24T02:30:00" } }] }, today, axis);
+ok(crowded.find((k) => k.word === "files start landing").row === 0 && crowded.find((k) => k.word === "ingestion run").row === 1, "two ticks closer than a tenth of the axis take different rows so they never overlap", JSON.stringify(crowded.map((k) => [k.word, k.row])));
+// the clocks: the service keeps UTC, the screen reads in the hub's zone, the address keeps UTC
+ok(utcToZone("2026-12-24T02:16:00", "America/New_York") === "2026-12-23T21:16:00" && zoneToUtc("2026-12-23T21:16:00", "America/New_York") === "2026-12-24T02:16:00" && utcToZone("2026-07-01T12:00:00", "America/New_York") === "2026-07-01T08:00:00",
+  "a UTC moment reads on the New York clock and back, winter and summer", utcToZone("2026-12-24T02:16:00", "America/New_York"));
+ok(utcToZone("2026-12-23", "America/New_York") === "2026-12-23" && utcToZone("2026-12-24T02:16:00", null) === "2026-12-24T02:16:00" && zoneName("America/New_York", "2026-12-24T02:16:00") === "EST",
+  "dates and unzoned values pass through; the zone has a short name", zoneName("America/New_York", "2026-12-24T02:16:00"));
+const z = zoned(tl, "America/New_York");
+ok(z.pipelines[0].events[0].at === "2026-12-23T21:40:00" && z.pipelines[0].expected.window_from === "2026-12-23T21:00:00" && z.moments[0] === "2026-12-23T21:40:00" && z.axis.from === "2026-12-23T21:00:00" && tl.pipelines[0].events[0].at === "2026-12-24T02:40:00",
+  "a whole answer moves to the zone's wall clock without touching the original", JSON.stringify(z.axis));
+const ticks = axisTicks(tl, today, axis).map((k) => k.word);
 ok(ticks.join(",") === "files start landing,ingestion run,first judged,correction,cutoff".split(",").sort((a, b) => 0).join(",") || (ticks.includes("files start landing") && ticks.includes("ingestion run") && ticks.includes("cutoff") && ticks.includes("correction") && !ticks.includes("first run") && !ticks.includes("now")),
   "the ticks: the planned window, run and cutoff, plus the observed correction; the scheduled run is not repeated as first run; no now tick on a past day", ticks.join(","));
 const todayTl = { business_date: "2026-12-28", moments: [], pipelines: [{ ...cash, business_date: "2026-12-28", events: [], expected: { window_from: "2026-12-29T02:00:00", due: "2026-12-29T12:00:00", live: true } }], axis: { from: "2026-12-29T02:00:00", to: "2026-12-29T12:00:00" } };
-const nowTicks = axisTicks(todayTl, "2026-12-29T03:46:00");
 const ax2 = dayAxis(todayTl, "2026-12-29T03:46:00");
+const nowTicks = axisTicks(todayTl, "2026-12-29T03:46:00", ax2);
 const r2 = ribbon(todayTl.pipelines[0], ax2, "2026-12-29T03:46:00");
 ok(nowTicks.some((k) => k.now) && ax2.to === "2026-12-29T12:00:00" && r2.segs.map((s) => s.tone).join() === "waiting,planned" && r2.segs[1].label === "due 12:00",
   "tonight: waiting from the window up to now, then the planned stretch to the cutoff", r2.segs.map((s) => `${s.tone}:${s.label}`).join("|"));
