@@ -84,3 +84,17 @@ ok(con2.includes("data-time-mode") && /aria-pressed="true"[^>]*>Pipelines</.test
 
 console.log(BAD ? `${BAD} assertion(s) failed` : "all datapoint tests pass");
 if (BAD) process.exit(1);
+
+
+// a change file that states its own correction: a row in the change table marked "stated by the file", a line in the ledger, a sentence
+{
+  const { changeRows, sentence } = require("../src/integration360Datapoint.js");
+  const stated = { ...RESULT, measures: ["QUANTITY"], versions: [
+    { ...RESULT.versions[0], values: { QUANTITY: 500 }, context: {}, changes: [], adjustment: null },
+    { ...RESULT.versions[1], kind: "correction", values: { QUANTITY: 500 }, context: {}, changes: [], adjustment: { type: "SETTLEMENT_DATE", from: "20261218", to: "20261219", differs: true } }] };
+  const rows = changeRows(stated, "America/New_York");
+  ok(rows.length === 1 && rows[0].stated === true && rows[0].column === "SETTLEMENT_DATE" && rows[0].from === "20261218", "the stated adjustment becomes a change row");
+  ok(/the file states it corrected settlement date 20261218 → 20261219/.test(sentence(stated, "America/New_York")), "the sentence says the file stated the correction: " + sentence(stated, "America/New_York"));
+  const html = renderToStaticMarkup(<Integration360DataPoint t={t} date={BD} datasetId="positions" keyTextIn="TAXLOT_PORTFOLIO_ID=2048;TRD_INSTRUMENT_ID=7711" initial={{ datasets: DATASETS, result: stated }} />);
+  ok(html.includes("stated by the file") && html.includes("data-datapoint-adjustment"), "the change table and the ledger carry the statement");
+}

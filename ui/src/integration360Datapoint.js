@@ -84,7 +84,8 @@ export function sentence(result, tz) {
   parts.push(`${KIND_WORD[first.kind] || first.kind} ${m ? fmtVal(first.values[m]) + " " + m.toLowerCase().replace(/_/g, " ") : ""} from ${first.feed || first.table}${first.file && first.file.row != null ? ` row ${fmtVal(first.file.row)}` : ""}, known ${whenSaid(utcToZone(first.known_at, tz))}${first.late ? " (late)" : ""}.`);
   vs.slice(1).forEach((v) => {
     const ch = v.changes.find((c) => c.column === m) || v.changes[0];
-    if (v.kind === "correction" && ch) parts.push(`${ch.column.toLowerCase().replace(/_/g, " ")} ${fmtVal(ch.from)} → ${fmtVal(ch.to)} by ${v.feed || v.table} (file of ${v.row_business_date}), known ${whenSaid(utcToZone(v.known_at, tz))}${v.backfill ? ", a backfill" : ""}.`);
+    if (v.kind === "correction" && !ch && v.adjustment && v.adjustment.type) parts.push(`the file states it corrected ${v.adjustment.type.toLowerCase().replace(/_/g, " ")} ${fmtVal(v.adjustment.from)} → ${fmtVal(v.adjustment.to)} (${v.feed || v.table}, file of ${v.row_business_date}), known ${whenSaid(utcToZone(v.known_at, tz))}.`);
+    else if (v.kind === "correction" && ch) parts.push(`${ch.column.toLowerCase().replace(/_/g, " ")} ${fmtVal(ch.from)} → ${fmtVal(ch.to)} by ${v.feed || v.table} (file of ${v.row_business_date}), known ${whenSaid(utcToZone(v.known_at, tz))}${v.backfill ? ", a backfill" : ""}.`);
     else parts.push(`${versionWord(v)} ${whenSaid(utcToZone(v.known_at, tz))}.`);
   });
   if (result.now) {
@@ -97,10 +98,14 @@ export function sentence(result, tz) {
 /** Every change, flattened for a table: version, when, file, column, from, to. */
 export function changeRows(result, tz) {
   const out = [];
-  ((result && result.versions) || []).forEach((v) => v.changes.forEach((c) => out.push({
-    n: v.n, kind: v.kind, word: versionWord(v), at: utcToZone(v.known_at, tz), feed: v.feed || v.table, file: v.file && v.file.name, row: v.file && v.file.row,
-    column: c.column, from: c.from, to: c.to, business_date: v.row_business_date,
-  })));
+  ((result && result.versions) || []).forEach((v) => {
+    const base = { n: v.n, kind: v.kind, word: versionWord(v), at: utcToZone(v.known_at, tz), feed: v.feed || v.table, file: v.file && v.file.name, row: v.file && v.file.row, business_date: v.row_business_date };
+    v.changes.forEach((c) => out.push({ ...base, column: c.column, from: c.from, to: c.to, stated: false }));
+    // what the file itself says it corrected (ADJUSTMENT_TYPE, old, new), when that is not already a measured change
+    if (v.adjustment && v.adjustment.type && !v.changes.some((c) => c.column === v.adjustment.type)) {
+      out.push({ ...base, column: v.adjustment.type, from: v.adjustment.from, to: v.adjustment.to, stated: true });
+    }
+  });
   return out;
 }
 
