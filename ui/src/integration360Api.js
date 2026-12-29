@@ -11,6 +11,18 @@ async function _call(path, opts = {}) {
   return r.json();
 }
 
+// like _call, with the service's reason on the error (status and detail), for screens that explain a refusal
+async function _callD(path) {
+  const r = await fetch(`${API_BASE}${path}`, { headers: { "Content-Type": "application/json" } });
+  if (!r.ok) {
+    let detail = "";
+    try { detail = (await r.json()).detail || ""; } catch (e) { detail = ""; }
+    throw Object.assign(new Error(`${r.status} ${detail || path}`), { status: r.status, detail });
+  }
+  return r.json();
+}
+const _terms = (o) => Object.entries(o || {}).filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== "").map(([k, v]) => `&${encodeURIComponent(k)}=${encodeURIComponent(String(v).trim())}`).join("");
+
 export const I360_API_BASE = API_BASE;
 
 const _auth = (token) => (token ? { Authorization: `Bearer ${token}` } : {});
@@ -36,6 +48,10 @@ export const integration360Api = {
   filesSummary: (days = 31, to) => _call(`/integration360/files/summary?days=${days}${to ? `&to=${to}` : ""}`),
   exceptions: (business_date) => _call(`/integration360/exceptions?date=${business_date}`),
   timelines: (business_date, q = {}) => _call(`/integration360/timelines?date=${business_date}${q.as_of ? `&as_of=${encodeURIComponent(q.as_of)}` : ""}`),
+  // data point time travel: the datasets (no values), a search by key or search columns (keys only), and one key's versions
+  datapointDatasets: () => _callD("/integration360/datapoint/datasets"),
+  datapointSearch: (dataset, terms, business_date) => _callD(`/integration360/datapoint/search?dataset=${encodeURIComponent(dataset)}${business_date ? `&business_date=${business_date}` : ""}${_terms(terms)}`),
+  datapointVersions: (dataset, key, business_date) => _callD(`/integration360/datapoint/versions?dataset=${encodeURIComponent(dataset)}&business_date=${business_date}${_terms(key)}`),
   timelinesRange: (to, days = 5) => _call(`/integration360/timelines/range?to=${to}&days=${days}`),
   calendar: (from, to) => _call(`/integration360/calendar?from=${from}&to=${to}`),
   timeline: (dag, business_date, q = {}) => _call(`/integration360/timeline/${encodeURIComponent(dag)}?date=${business_date}${q.as_of ? `&as_of=${encodeURIComponent(q.as_of)}` : ""}${q.compare ? `&compare=${encodeURIComponent(q.compare)}` : ""}`),

@@ -9,6 +9,7 @@ import Integration360Files from "./Integration360Files.jsx";
 import Integration360Reconcile from "./Integration360Reconcile.jsx";
 import Integration360TimeTravel from "./Integration360TimeTravel.jsx";
 import Integration360TimeTravelAll from "./Integration360TimeTravelAll.jsx";
+import Integration360DataPoint from "./Integration360DataPoint.jsx";
 import Integration360Models from "./Integration360Models.jsx";
 import { businessDates, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur, fmtDay, fmtMonth } from "./integration360History.js";
 
@@ -73,7 +74,7 @@ export default function Integration360Console({ t, initial }) {
 
   if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} filesInit={initial?.files || null} correctionsInit={initial?.corrections || null} />;
   if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} timelineInit={initial?.timeline || null} modelsInit={initial?.models || null} modelInit={initial?.model || null} q={q} />;
-  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} today={today} pipelines={pipelines} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} reconcileInit={initial?.reconcile} reconInit={initial?.recon} rulesInit={initial?.rules} timelinesInit={initial?.timelines} rangeInit={initial?.range} calendarInit={initial?.calendar} correctionsInit={initial?.corrections} />;
+  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} today={today} pipelines={pipelines} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} reconcileInit={initial?.reconcile} reconInit={initial?.recon} rulesInit={initial?.rules} timelinesInit={initial?.timelines} rangeInit={initial?.range} calendarInit={initial?.calendar} correctionsInit={initial?.corrections} datapointInit={initial?.datapoint} />;
 }
 
 /** The warning above the dashboard while no pipeline reports: which sources the service has, which it lacks, and where to connect them. */
@@ -134,7 +135,7 @@ function remembered(key, fetcher) {
 }
 
 /* ------------------------------------------------------------------ level 1: dashboard */
-function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipelines, live, health, collection, go, crumbs, filesInit, reconcileInit, reconInit, rulesInit, timelinesInit, rangeInit, calendarInit, correctionsInit }) {
+function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipelines, live, health, collection, go, crumbs, filesInit, reconcileInit, reconInit, rulesInit, timelinesInit, rangeInit, calendarInit, correctionsInit, datapointInit }) {
   const [text, setText] = useState(q.q || "");
   // the File ingestion view: the registry over a window, read live through the service
   const view = q.view === "files" ? "files" : q.view === "reconcile" ? "reconcile" : q.view === "time" ? "time" : "pipelines";
@@ -142,7 +143,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
   const [timelinesAll, setTimelinesAll] = useState(timelinesInit === undefined ? null : timelinesInit);
   // the day is read once; the moment to stand at is replayed on the client from the events, so dragging or playing never refetches
   useEffect(() => {
-    if (view !== "time" || period !== "day" || timelinesInit !== undefined) return;
+    if (view !== "time" || q.mode === "data" || period !== "day" || timelinesInit !== undefined) return;
     setTimelinesAll(null);
     remembered(`day:${end}`, () => integration360Api.timelines(end)).then(setTimelinesAll).catch((e) => setTimelinesAll({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
   }, [view, period, end]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -151,12 +152,12 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
   const [calendarAll, setCalendarAll] = useState(calendarInit === undefined ? null : calendarInit);
   const [correctionsTime, setCorrectionsTime] = useState(correctionsInit === undefined ? null : correctionsInit);
   useEffect(() => {
-    if (view !== "time" || period !== "week" || rangeInit !== undefined) return;
+    if (view !== "time" || q.mode === "data" || period !== "week" || rangeInit !== undefined) return;
     setRangeAll(null);
     remembered(`week:${end}`, () => integration360Api.timelinesRange(end, 5)).then(setRangeAll).catch((e) => setRangeAll({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
   }, [view, period, end]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (view !== "time" || period !== "month") return;
+    if (view !== "time" || q.mode === "data" || period !== "month") return;
     const m = end.slice(0, 7);
     if (calendarInit === undefined) remembered(`cal:${m}`, () => integration360Api.calendar(`${m}-01`, `${m}-${new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate()}`)).then(setCalendarAll).catch(() => setCalendarAll(null));
     if (correctionsInit === undefined) remembered("corr:62", () => integration360Api.corrections(null, null, 62)).then((r) => setCorrectionsTime(r.corrections || [])).catch(() => setCorrectionsTime([]));
@@ -196,13 +197,13 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
   const results = q.q ? searchAll(q.q, hist, allDates) : null;
   const shift = (dir) => {
     const i = allDates.indexOf(end);
-    if (period === "day") return go({ end: allDates[Math.max(0, Math.min(allDates.length - 1, i + dir))] });
+    if (period === "day" || (view === "time" && q.mode === "data")) return go({ end: allDates[Math.max(0, Math.min(allDates.length - 1, i + dir))] });
     if (period === "week") return go({ end: allDates[Math.max(0, Math.min(allDates.length - 1, i + dir * 5))] });
     const months = [...new Set(allDates.map((d) => d.slice(0, 7)))]; const mi = months.indexOf(end.slice(0, 7));
     const m = months[Math.max(0, Math.min(months.length - 1, mi + dir))]; const inM = allDates.filter((d) => d.slice(0, 7) === m);
     return go({ end: inM[inM.length - 1] });
   };
-  const label = period === "day" ? fmtDay(end) + " " + end.slice(0, 4) : period === "week" ? `week to ${fmtDay(end)}` : fmtMonth(end);
+  const label = period === "day" || (view === "time" && q.mode === "data") ? fmtDay(end) + " " + end.slice(0, 4) : period === "week" ? `week to ${fmtDay(end)}` : fmtMonth(end);
   const tile = (label2, value, sub, accent) => (
     <div style={{ background: th.panel, border: `1px solid ${th.border}`, borderTop: accent ? `3px solid ${accent}` : `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px", minWidth: 0 }}>
       <div style={{ fontSize: 10, color: th.sub, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4 }}>{label2}</div>
@@ -223,9 +224,12 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
         <div data-view-switch style={{ display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
           {[["pipelines", "Pipelines"], ["files", "File ingestion"], ["reconcile", "Reconcile"], ["time", "Time travel"]].map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => go({ view: v === "pipelines" ? null : v })} style={{ font: "inherit", fontSize: 12, fontWeight: view === v ? 700 : 500, padding: "6px 12px", border: 0, background: view === v ? NAVY : th.panel, color: view === v ? "#fff" : th.text, cursor: "pointer" }}>{l}</button>)}
         </div>
-        <div style={{ display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
+        {view === "time" && <div data-time-mode style={{ display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
+          {[["pipelines", "Pipelines"], ["data", "Data"]].map(([mm, lab]) => <button key={mm} type="button" aria-pressed={(q.mode || "pipelines") === mm} onClick={() => go({ mode: mm === "pipelines" ? null : mm, period: mm === "data" ? null : period })} title={mm === "data" ? "what the hub held for one record, version by version" : "what each pipeline did through the night"} style={{ font: "inherit", fontSize: 12, fontWeight: (q.mode || "pipelines") === mm ? 700 : 600, padding: "7px 13px", border: 0, background: (q.mode || "pipelines") === mm ? NAVY : th.panel, color: (q.mode || "pipelines") === mm ? "#fff" : th.sub, cursor: "pointer" }}>{lab}</button>)}
+        </div>}
+        {!(view === "time" && q.mode === "data") && <div style={{ display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
           {["day", "week", "month"].map((pp) => <button key={pp} type="button" aria-pressed={period === pp} onClick={() => go({ period: pp })} style={{ font: "inherit", fontSize: 12, fontWeight: period === pp ? 700 : 600, padding: "7px 13px", border: 0, background: period === pp ? NAVY : th.panel, color: period === pp ? "#fff" : th.sub, cursor: "pointer", textTransform: "capitalize" }}>{pp}</button>)}
-        </div>
+        </div>}
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <button type="button" aria-label="earlier" onClick={() => shift(-1)} style={{ font: "inherit", padding: "5px 10px", border: `1px solid ${th.border}`, borderRadius: 6, background: th.panel, cursor: "pointer", color: th.text }}>{"‹"}</button>
           <span data-period-label style={{ fontWeight: 600, fontSize: 12.5, minWidth: 130, textAlign: "center", color: th.text }}>{label}</span>
@@ -236,7 +240,8 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
       {health !== undefined && <SourcesBanner th={th} health={health} reporting={k.live} />}
       <CollectionBanner th={th} collection={collection} />
       {view === "files" && <Integration360Files t={th} summary={filesSummary} days={fdays} onDays={(d) => go({ fdays: d === 31 ? null : d })} />}
-      {view === "time" && <Integration360TimeTravelAll t={t || {}} date={end} period={period} timelines={timelinesAll} range={rangeAll} hist={hist} corrections={correctionsTime} calendar={calendarAll} pipelines={pipelines} today={today instanceof Date ? today.toISOString().slice(0, 19) : String(today || "")} asOf={q.as_of} onAsOf={(m) => go({ as_of: m })} onOpen={(pid, bd) => go({ view: null, as_of: null, p: pid, tab: "time", td: bd })} onDay={(bd) => go({ period: "day", end: bd, as_of: null })} />}
+      {view === "time" && q.mode === "data" && <Integration360DataPoint t={t || {}} date={end} datasetId={q.ds || null} keyTextIn={q.k || ""} onPick={({ ds, k }) => go({ ds, k })} onOpenNight={({ date: bd, as_of }) => go({ mode: null, period: "day", end: bd, as_of: as_of || null, ds: q.ds, k: q.k })} initial={datapointInit} />}
+      {view === "time" && q.mode !== "data" && <Integration360TimeTravelAll t={t || {}} date={end} period={period} timelines={timelinesAll} range={rangeAll} hist={hist} corrections={correctionsTime} calendar={calendarAll} pipelines={pipelines} today={today instanceof Date ? today.toISOString().slice(0, 19) : String(today || "")} asOf={q.as_of} onAsOf={(m) => go({ as_of: m })} onOpen={(pid, bd) => go({ view: null, as_of: null, p: pid, tab: "time", td: bd })} onDay={(bd) => go({ period: "day", end: bd, as_of: null })} />}
       {view === "reconcile" && <Integration360Reconcile t={th} corrections={correctionsAll} hist={hist} days={rdays} date={end} recon={reconAll} rules={rulesAll} onDays={(d) => go({ rdays: d === 31 ? null : d })} onOpen={(pid, bd) => go({ view: null, rdays: null, p: pid, d: bd })} />}
       {view === "pipelines" && <>
 

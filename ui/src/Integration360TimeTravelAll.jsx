@@ -12,7 +12,7 @@ const MONO = "ui-monospace, Menlo, monospace";
 const NAME_W = 250;
 const when = (v) => String(v || "").replace("T", " ").slice(0, 16);
 
-function palette(t) {
+export function palette(t) {
   return {
     landed: t.info || "#0091bf", loading: t.accent || "#0f4775", waiting: t.warning || "#e67e22", failed: t.danger || "#c1113a", complete: t.success || "#159943",
     idle: t.panel2 || "#dfe6e9", planned: "transparent", mark: t.projPivotal || "#7c3aed", navy: t.navy || "#10193b", now: t.info || "#0091bf",

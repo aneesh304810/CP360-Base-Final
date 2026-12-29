@@ -134,6 +134,7 @@ MERGE INTO sec_module t USING (SELECT 'home' k, 'Home' n, NULL g,
   UNION ALL SELECT 'recon','Recon 360','Governance','Reconciliation across systems','N',54 FROM dual
   UNION ALL SELECT 'apiconsole','API Console','Governance','Run and inspect API calls','N',55 FROM dual
   UNION ALL SELECT 'release','Release Delivery','Governance','What is deployed where, from guardrail_deployment','N',56 FROM dual
+  UNION ALL SELECT 'datapoint_values','Data point values','Governance','Integration 360 data point time travel: the values the hub held for one record over time. Business values; grant deliberately.','N',57 FROM dual
   UNION ALL SELECT 'datasources','Data Sources','Admin','Connections the catalog harvests from','N',60 FROM dual
   UNION ALL SELECT 'apicatalog','API Catalog Admin','Admin','Maintain the API catalogue','N',61 FROM dual
   UNION ALL SELECT 'hub','CP Integration Hub','Admin','Integration hub model and flows','N',62 FROM dual

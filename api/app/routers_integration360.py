@@ -40,7 +40,7 @@ LOCAL = HERE.parent / "config" / "integration360"   # api/config/integration360:
 
 def _defaults() -> None:
     cfg = PKG / "config"
-    for env, name in (("I360_PIPELINES_FILE", "pipelines.yml"), ("I360_RULES_FILE", "rules.yml"), ("I360_TAXONOMY_FILE", "taxonomy.yml"),
+    for env, name in (("I360_PIPELINES_FILE", "pipelines.yml"), ("I360_RULES_FILE", "rules.yml"), ("I360_TAXONOMY_FILE", "taxonomy.yml"), ("I360_DATASETS_FILE", "datasets.yml"),
                       ("I360_SCHEMA_REGISTRY_FILE", "schema_registry.yml")):
         if not os.environ.get(env, "").strip():
             os.environ[env] = str(LOCAL / name) if (LOCAL / name).exists() else str(cfg / name)
@@ -80,6 +80,17 @@ except Exception as e:  # noqa: BLE001
     _install_fallback(router, _state["error"])
 
 
+DATAPOINT_MODULE = "datapoint_values"
+
+
+def value_guard(request):
+    """The gate on data point values: CP 360's module entitlement, server-side. Returns the user for the audit line."""
+    from .security import current_user, enforcing, require_module
+    if not enforcing():
+        return current_user(request)
+    return require_module(DATAPOINT_MODULE)(request)
+
+
 def attach(app, start_scheduler: bool | None = None) -> dict:
     """Give the mounted routers their Sources and Settings on app.state; create the store; start the cycle. Idempotent."""
     if _state["attached"]:
@@ -97,6 +108,9 @@ def attach(app, start_scheduler: bool | None = None) -> dict:
         src = build(s)
         app.state.settings = s
         app.state.sources = src
+        # data point values (holdings, amounts) are read live behind CP 360's own entitlement: the datapoint_values module,
+        # granted per person by a security administrator. With enforcement off the open user passes, as everywhere else.
+        app.state.value_guard = value_guard
         sch = Scheduler(src)
         app.state.scheduler = sch
         if start_scheduler if start_scheduler is not None else s.observe_every_s > 0:
