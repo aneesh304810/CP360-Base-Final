@@ -129,11 +129,12 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
   const view = q.view === "files" ? "files" : q.view === "reconcile" ? "reconcile" : q.view === "time" ? "time" : "pipelines";
   // time travel across every pipeline for the chosen date
   const [timelinesAll, setTimelinesAll] = useState(timelinesInit === undefined ? null : timelinesInit);
+  // the day is read once; the moment to stand at is replayed on the client from the events, so dragging or playing never refetches
   useEffect(() => {
     if (view !== "time" || period !== "day" || timelinesInit !== undefined) return;
     setTimelinesAll(null);
-    integration360Api.timelines(end, { as_of: q.as_of }).then(setTimelinesAll).catch((e) => setTimelinesAll({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
-  }, [view, period, end, q.as_of]); // eslint-disable-line react-hooks/exhaustive-deps
+    integration360Api.timelines(end).then(setTimelinesAll).catch((e) => setTimelinesAll({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+  }, [view, period, end]); // eslint-disable-line react-hooks/exhaustive-deps
   // the week: the timelines of the five business dates to `end`; the month: the calendar and the corrections that rewrote a day
   const [rangeAll, setRangeAll] = useState(rangeInit === undefined ? null : rangeInit);
   const [calendarAll, setCalendarAll] = useState(calendarInit === undefined ? null : calendarInit);
