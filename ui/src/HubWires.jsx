@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 
 // HubWires: "where in the data", drawn the way the Lineage page's source
 // canvas draws a feed: one box per table with a row per column, laid out left
@@ -20,8 +20,9 @@ export const OPS = {
 };
 const STAGE_C = { SRC: "#6d3ac0", STG1: "#00a3a3", STG2: "#0091bf", DWH: "#0f4775" };
 
-/** Tables by depth: a table sits one column right of the furthest table that feeds it. */
-export function wireLayout(graph) {
+/** Tables by depth: a table sits one column right of the furthest table that feeds it. `show(node)` says which column rows
+ * are drawn; a table whose rows are not all shown ends in a "+N columns" row, and the wires of the hidden columns land there. */
+export function wireLayout(graph, show) {
   const byId = Object.fromEntries(graph.nodes.map((n) => [n.id, n]));
   const tables = [...new Set(graph.nodes.map((n) => `${n.stage}:${n.table}`))];
   const feeds = {}; tables.forEach((t) => { feeds[t] = new Set(); });
@@ -36,19 +37,41 @@ export function wireLayout(graph) {
   });
   const levels = []; tables.forEach((t) => { (levels[depth[t]] = levels[depth[t]] || []).push(t); });
   const boxes = {}; let H = 0;
-  const colHeights = levels.map((lv) => lv.reduce((a, t) => a + HEAD + graph.nodes.filter((n) => `${n.stage}:${n.table}` === t).length * ROW, 0) + Math.max(0, lv.length - 1) * GAPY);
+  const allRows = {}; tables.forEach((t) => { allRows[t] = graph.nodes.filter((n) => `${n.stage}:${n.table}` === t); });
+  const plan = {}; tables.forEach((t) => { const rows = show ? allRows[t].filter(show) : allRows[t]; const hidden = allRows[t].length - rows.length; plan[t] = { rows, hidden, h: HEAD + rows.length * ROW + (hidden ? ROW : 0) }; });
+  const colHeights = levels.map((lv) => lv.reduce((a, t) => a + plan[t].h, 0) + Math.max(0, lv.length - 1) * GAPY);
   H = Math.max(...colHeights, 80) + PAD * 2;
   levels.forEach((lv, li) => {
     let y = PAD + (H - PAD * 2 - colHeights[li]) / 2;
     lv.forEach((t) => {
-      const rows = graph.nodes.filter((n) => `${n.stage}:${n.table}` === t);
-      boxes[t] = { x: PAD + li * (NW + COLGAP), y, w: NW, h: HEAD + rows.length * ROW, rows, stage: t.split(":")[0], table: t.split(":").slice(1).join(":") };
-      y += HEAD + rows.length * ROW + GAPY;
+      const { rows, hidden, h } = plan[t];
+      boxes[t] = { x: PAD + li * (NW + COLGAP), y, w: NW, h, rows, hidden, all: allRows[t].length, stage: t.split(":")[0], table: t.split(":").slice(1).join(":"), key: t };
+      y += h + GAPY;
     });
   });
   const pos = {}, level = {};
-  Object.values(boxes).forEach((b) => b.rows.forEach((n, i) => { pos[n.id] = { x: b.x, y: b.y + HEAD + i * ROW + ROW / 2, w: b.w }; level[n.id] = depth[`${b.stage}:${b.table}`]; }));
+  Object.values(boxes).forEach((b) => {
+    b.rows.forEach((n, i) => { pos[n.id] = { x: b.x, y: b.y + HEAD + i * ROW + ROW / 2, w: b.w }; level[n.id] = depth[b.key]; });
+    if (b.hidden) {
+      const fold = { x: b.x, y: b.y + HEAD + b.rows.length * ROW + ROW / 2, w: b.w, folded: b.key };
+      allRows[b.key].forEach((n) => { if (!pos[n.id]) { pos[n.id] = fold; level[n.id] = depth[b.key]; } });
+    }
+  });
   return { boxes: Object.values(boxes), pos, level, levels: levels.length, W: PAD * 2 + levels.length * NW + (levels.length - 1) * COLGAP, H };
+}
+
+/** Which columns a big graph shows before anyone opens a table: the ones with something to say (held, failing, warning,
+ * drifted, a file problem), the picked column and its path. A small graph shows everything. */
+export const FOLD_ABOVE = 80;
+export function defaultShown(graph, focus) {
+  if (graph.nodes.length <= FOLD_ABOVE) return null;
+  const tr = tracePath(graph, focus);
+  const keep = new Set();
+  graph.nodes.forEach((n) => {
+    const st = n.status || "";
+    if (n.bad || n.drift || (n.test && n.test.status) || (n.file && n.file.status && n.file.status !== "ARCHIVED") || (st && st !== "mapped") || n.id === focus || (tr && tr.ns.has(n.id))) keep.add(n.id);
+  });
+  return keep;
 }
 
 /** Everything upstream and downstream of a column, and the edges along the way. */
@@ -83,7 +106,24 @@ export default function HubWires({ t, graph, failed, title }) {
   const [pick, setPick] = useState(failed || graph.focus || null);
   const [onlyX, setOnlyX] = useState(false);
   const focus = pick || failed || graph.focus;
-  const L = useMemo(() => wireLayout(graph), [graph]);
+  const big = graph.nodes.length > FOLD_ABOVE;
+  const [opened, setOpened] = useState(() => new Set());          // tables opened by hand (big graphs start folded)
+  const [allOpen, setAllOpen] = useState(false);
+  const [find, setFind] = useState("");
+  const [zoom, setZoom] = useState(1);
+  const box = useRef(null);
+  const shown = useMemo(() => {
+    if (!big || allOpen) return null;
+    const keep = defaultShown(graph, focus) || new Set();
+    const f = find.trim().toLowerCase();
+    graph.nodes.forEach((n) => { if (opened.has(`${n.stage}:${n.table}`) || (f && `${n.table}.${n.column}`.toLowerCase().includes(f))) keep.add(n.id); });
+    return keep;
+  }, [graph, focus, big, allOpen, opened, find]);
+  const L = useMemo(() => wireLayout(graph, shown ? (n) => shown.has(n.id) : undefined), [graph, shown]);
+  const fit = () => { const el = box.current; if (!el) return; const r = el.getBoundingClientRect(); setZoom(Math.max(0.25, Math.min(1, (r.width - 16) / L.W, 520 / L.H))); };
+  const fitWidth = () => { const el = box.current; if (!el) return; const r = el.getBoundingClientRect(); setZoom(Math.max(0.25, Math.min(1, (r.width - 16) / L.W))); };
+  useEffect(() => { fitWidth(); }, [L.W]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleTable = (key) => setOpened((o) => { const n = new Set(o); n.has(key) ? n.delete(key) : n.add(key); return n; });
   const tr = useMemo(() => tracePath(graph, focus), [graph, focus]);
   const hops = useMemo(() => hopsFor(graph, focus), [graph, focus]);
   const byId = useMemo(() => Object.fromEntries(graph.nodes.map((n) => [n.id, n])), [graph]);
@@ -98,6 +138,20 @@ export default function HubWires({ t, graph, failed, title }) {
   };
   const onPath = (id) => !tr || tr.ns.has(id);
   const label = (n) => `${n.table}.${n.column}`;
+  // wires: one per link where either end is a drawn column; the links between two folded ends bundle into one per table pair
+  const { bundles, single } = useMemo(() => {
+    const bund = {}, sing = [];
+    graph.edges.forEach((e, i) => {
+      const a = L.pos[e.from], b = L.pos[e.to]; if (!a || !b) return;
+      if (a.folded && b.folded) {
+        if (a.folded === b.folded) return;                              // inside one folded table: nothing to draw
+        const k = `${a.folded}|${b.folded}`;
+        (bund[k] = bund[k] || { a, b, items: [], transformed: false }).items.push(e);
+        if ((OPS[e.kind] || OPS.direct).transformed) bund[k].transformed = true;
+      } else sing.push({ e, i });
+    });
+    return { bundles: Object.values(bund), single: sing };
+  }, [graph, L]);
 
   return (
     <div data-wires={focus || ""} style={{ border: `1px solid ${border}`, borderRadius: 8, background: panel, overflow: "hidden" }}>
@@ -108,13 +162,33 @@ export default function HubWires({ t, graph, failed, title }) {
         {focus && !failedNode && <span style={{ fontSize: 10.5, color: sub }}>tracing <span style={{ fontFamily: MONO }}>{byId[focus] ? label(byId[focus]) : focus}</span></span>}
         <button type="button" onClick={() => setOnlyX((v) => !v)} aria-pressed={onlyX} style={{ ...ghost, ...(onlyX ? { background: "#e67e22", borderColor: "#e67e22", color: "#fff" } : {}) }}>only transformed</button>
         <button type="button" onClick={exportCsv} style={ghost}>⤓ export CSV</button>
-        <span style={{ marginLeft: "auto", fontSize: 10, color: muted }}>click a column to trace it · wire colour is the operation</span>
+        {big && <>
+          <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="find a column…" aria-label="find a column" style={{ font: "inherit", fontSize: 10.5, padding: "3px 8px", border: `1px solid ${border}`, borderRadius: 3, width: 150, background: panel, color: text }} />
+          <button type="button" onClick={() => { setAllOpen((v) => !v); }} aria-pressed={allOpen} style={ghost}>{allOpen ? "fold tables" : "open all"}</button>
+        </>}
+        <span style={{ display: "inline-flex", gap: 2, marginLeft: big ? 0 : "auto" }}>
+          <button type="button" onClick={() => setZoom((z) => Math.max(0.25, z / 1.2))} style={ghost} aria-label="zoom out">−</button>
+          <button type="button" onClick={fit} style={ghost}>fit</button>
+          <button type="button" onClick={() => setZoom((z) => Math.min(2, z * 1.2))} style={ghost} aria-label="zoom in">+</button>
+        </span>
+        <span style={{ fontSize: 10, color: muted, marginLeft: big ? "auto" : 0 }}>{big ? "tables start folded to what has something to say · click a table to open it · " : ""}click a column to trace it · wire colour is the operation</span>
       </div>
 
-      <div style={{ background: bg, padding: 8, overflowX: "auto" }}>
-        <svg viewBox={`0 0 ${L.W} ${L.H}`} width="100%" style={{ display: "block", maxHeight: 520, minWidth: 700 }} role="img" aria-label="column wires from source to target">
-          {graph.edges.map((e, i) => {
-            const a = L.pos[e.from], b = L.pos[e.to]; if (!a || !b) return null;
+      <div ref={box} data-wires-canvas={big ? "folded" : "open"} style={{ background: bg, padding: 8, overflow: "auto", maxHeight: 560 }}>
+        <svg viewBox={`0 0 ${L.W} ${L.H}`} width={Math.round(L.W * zoom)} height={Math.round(L.H * zoom)} style={{ display: "block" }} role="img" aria-label="column wires from source to target">
+          {bundles.map((m, i) => {
+            const a = m.a, b = m.b, n = m.items.length;
+            const mx = (a.x + a.w + b.x) / 2, my = (a.y + b.y) / 2;
+            const x = n > 1 ? Math.min(6, 1 + Math.log2(n + 1) * 1.2) : 1.2;
+            return (
+              <g key={`b${i}`} opacity={onlyX && !m.transformed ? 0.06 : tr ? 0.1 : 0.45}>
+                <path d={wirePath(a, b)} fill="none" stroke={m.transformed ? "#e67e22" : "#9aa7b2"} strokeWidth={x} />
+                {n > 1 && <text x={mx} y={my - 4} fontSize="8.5" textAnchor="middle" fill={muted} style={{ fontFamily: MONO }}>{n}</text>}
+                <title>{`${n} column link${n === 1 ? "" : "s"} between folded columns · open a table to see them`}</title>
+              </g>);
+          })}
+          {single.map(({ e, i }) => {
+            const a = L.pos[e.from], b = L.pos[e.to];
             const op = OPS[e.kind] || OPS.direct;
             const lit = !tr || tr.es.includes(e);
             const dim = onlyX && !op.transformed;
@@ -130,10 +204,20 @@ export default function HubWires({ t, graph, failed, title }) {
               </g>);
           })}
           {L.boxes.map((b) => (
-            <g key={`${b.stage}:${b.table}`} opacity={b.rows.some((n) => onPath(n.id)) ? 1 : 0.55}>
+            <g key={b.key} opacity={!tr || b.rows.some((n) => onPath(n.id)) ? 1 : 0.55} data-table={b.key} data-folded={b.hidden ? b.hidden : undefined}>
               <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="5" fill={panel} stroke={border} />
               <rect x={b.x} y={b.y} width={b.w} height="3" rx="1.5" fill={STAGE_C[b.stage]} />
-              <text x={b.x + 9} y={b.y + 20} fontSize="10.5" fill={sub} style={{ fontFamily: MONO }}>{b.table.length > 26 ? b.table.slice(0, 25) + "…" : b.table}<title>{b.table}</title></text>
+              <g onClick={() => big && toggleTable(b.key)} style={{ cursor: big ? "pointer" : "default" }}>
+                <rect x={b.x} y={b.y + 3} width={b.w} height={HEAD - 3} fill="transparent" />
+                <text x={b.x + 9} y={b.y + 20} fontSize="10.5" fill={sub} style={{ fontFamily: MONO, fontWeight: opened.has(b.key) ? 700 : 400 }}>{b.table.length > 22 ? b.table.slice(0, 21) + "…" : b.table}<title>{`${b.table} · ${b.all} columns${big ? " · click to " + (opened.has(b.key) ? "fold" : "open") : ""}`}</title></text>
+                <text x={b.x + b.w - 8} y={b.y + 20} fontSize="9" textAnchor="end" fill={muted} style={{ fontFamily: MONO }}>{b.all}</text>
+              </g>
+              {b.hidden > 0 && (() => { const y = b.y + HEAD + b.rows.length * ROW; return (
+                <g onClick={() => toggleTable(b.key)} style={{ cursor: "pointer" }} data-fold={b.key}>
+                  <rect x={b.x + 1} y={y} width={b.w - 2} height={ROW} fill="transparent" />
+                  <line x1={b.x + 1} x2={b.x + b.w - 1} y1={y} y2={y} stroke={border} />
+                  <text x={b.x + 10} y={y + 14} fontSize="10" fill={t.accent || "#0f4775"} style={{ fontFamily: MONO }}>+{b.hidden} column{b.hidden === 1 ? "" : "s"}{b.rows.length ? " more" : ""} ▸</text>
+                </g>); })()}
               {b.rows.map((n, i) => {
                 const y = b.y + HEAD + i * ROW, isF = n.id === failed, isP = n.id === focus, on = onPath(n.id);
                 return (

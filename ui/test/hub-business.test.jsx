@@ -20,7 +20,8 @@ import { DOCS_SLIDES, LOADER_STEPS, LOADER_EXITS, REGISTRY_RULES, DBT_LAYERS, ON
 import { PLAYS, MOOD } from "../src/hubErrorPlays.js";
 import { ROLE, USES, GOVERNS, SOLVES, WITHOUT, I360, PIPELINE, STEP_DETAIL, DAG_DETAIL, POSITIONS_LINEAGE, SCENARIOS, businessMarkdown } from "../src/hubBusiness.js";
 import * as P from "../src/hubPipelines.js";
-import HubWires, { wireLayout, tracePath, hopsFor, wiresCsv } from "../src/HubWires.jsx";
+import HubWires, { wireLayout, tracePath, hopsFor, wiresCsv, defaultShown, FOLD_ABOVE } from "../src/HubWires.jsx";
+import { bigLineage } from "./bigLineage.js";
 import { mergeLive, caseFromFinding } from "../src/integration360Api.js";
 
 let BAD = 0;
@@ -171,6 +172,20 @@ const tr = tracePath(cashView.graph, "STG2:int_cash_balance:cash_balance_usd");
 ok(tr.up.has("SRC:RECCASHACTIVITIES file:CASH_BALANCE_LOCAL") && tr.up.has("STG2:stg_fx_rate:fx_rate") && tr.down.has("DWH:IMDS gld_cash_summary:CASH_BALANCE_USD") && !tr.ns.has("STG2:stg_cash_activity.dq_status_cd"), "the trace reaches back to the file column and the FX rate and forward to the published column, and leaves the rest dim");
 const csv = wiresCsv(cashView.graph);
 ok(csv.split("\n").length === cashView.graph.edges.length + 1 && /^from_table,from_column,to_table,to_column,operation,label,rule/.test(csv), "export CSV: one row per column link");
+console.log("-- a graph the size of the deployed lineage");
+{
+  const g = bigLineage();
+  ok(g.nodes.length > 700 && g.edges.length > 700 && g.nodes.length > FOLD_ABOVE, `the synthetic graph is the deployed size: ${g.nodes.length} columns, ${g.edges.length} links`);
+  const full = wireLayout(g), shown = defaultShown(g, g.focus), folded = wireLayout(g, (n) => shown.has(n.id));
+  ok(full.H > 4000 && folded.H < 1200, `folded, the picture is a screen tall, not a tower: full ${Math.round(full.H)}px, folded ${Math.round(folded.H)}px`);
+  ok(g.nodes.every((n) => folded.pos[n.id]) && folded.pos["SRC:TAXLOTS:TAXL_3"].folded === "SRC:TAXLOTS", "every column still has a place: a hidden one lands on its table's fold row");
+  ok(shown.has(g.focus) && shown.has("SRC:ACCOUNTS:ACCO_2") && shown.has("STG1:raw_accounts:ACCO_2") && !shown.has("SRC:TAXLOTS:TAXL_3"), "what is shown by default: the failed column, its path, the absent file column; a quiet column stays folded");
+  const html = renderToStaticMarkup(<HubWires t={tLight} graph={g} failed={g.focus} />);
+  ok(/data-wires-canvas="folded"/.test(html) && /\+\d+ columns( more)? ▸/.test(html) && /open all/.test(html) && /find a column/.test(html) && /stg_accounts\.acco_2 failed here/.test(html), "the big graph renders folded, with fold rows, open all, find, and the failed column named");
+  ok((html.match(/<path /g) || []).length < g.edges.length / 2, `wires between folded tables bundle into one: ${(html.match(/<path /g) || []).length} paths for ${g.edges.length} links`);
+  const small = wireLayout(cashView.graph);
+  ok(defaultShown(cashView.graph, null) === null && small.boxes.every((b) => !b.hidden), "a small graph still draws every column, as the Business view always did");
+}
 console.log("-- the bad records");
 ok(SCENARIOS.every((x) => x.records && (x.records.none || (x.records.rows && x.records.rows.length && (x.records.kind ? x.records.title && x.records.unit && x.records.note : x.records.columns[0] === "FILE_ROW_NUMBER") && x.records.rows.every((r) => r.length === x.records.columns.length) && x.records.bad.every((b) => x.records.columns.includes(b)) && x.records.table && x.records.total))),
    "every case carries its records: a file's rows by the loader's row number, or a box's events, or the day's calls, with the failing field named, the table and the total; or says why there are none");
