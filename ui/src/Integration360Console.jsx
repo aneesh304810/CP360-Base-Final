@@ -482,8 +482,13 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
         </div>
         <div style={{ minWidth: 0 }}>
           <b style={{ fontSize: 12.5, color: th.text }}>Run duration</b>
-          <div style={{ display: "grid", gridTemplateColumns: `repeat(${rows.length}, minmax(0,1fr))`, gap: 3, alignItems: "end", height: 54, marginTop: 10 }}>{rows.map((r) => <span key={r.business_date} style={{ display: "block", height: `${Math.max(3, Math.round((r.duration_s || 0) / maxDur * 54))}px`, background: r.status === "red" ? RED : BLUE, borderRadius: "2px 2px 0 0" }} />)}</div>
-          <div style={{ fontSize: 11, color: th.sub, marginTop: 6 }}>latest {fmtDur(latest && latest.duration_s)}</div>
+          <div style={{ display: "grid", gridTemplateColumns: `repeat(${rows.length}, minmax(0,1fr))`, gap: 3, alignItems: "end", height: 54, marginTop: 10 }}>{rows.map((r) => {
+            const tot = r.duration_s || 0, ing = r.ingestion_s != null && r.transformation_s != null ? r.ingestion_s : tot, tr = r.ingestion_s != null && r.transformation_s != null ? r.transformation_s : 0;
+            return <span key={r.business_date} title={`${r.business_date} · ${fmtDur(tot)}${stageText(r) ? " " + stageText(r) : ""}`} style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end", height: "100%", minWidth: 0 }}>
+              {tr > 0 && <span style={{ display: "block", height: `${Math.max(2, (tr / maxDur) * 54)}px`, background: BLUE, borderRadius: "2px 2px 0 0" }} />}
+              <span style={{ display: "block", height: `${Math.max(2, (ing / maxDur) * 54)}px`, background: tot ? NAVY : "#e6ebef", borderRadius: tr > 0 ? 0 : "2px 2px 0 0" }} />
+            </span>; })}</div>
+          <div style={{ fontSize: 11, color: th.sub, marginTop: 6 }}>latest {fmtDur(latest && latest.duration_s)}{latest && stageText(latest) ? ` ${stageText(latest)}` : ""}{rows.some((r) => r.ingestion_s != null || r.transformation_s != null) ? <span data-stage-legend style={{ marginLeft: 8 }}><span style={{ display: "inline-block", width: 8, height: 8, background: NAVY, marginRight: 4 }} />ingestion <span style={{ display: "inline-block", width: 8, height: 8, background: BLUE, margin: "0 4px 0 8px" }} />transformation</span> : null}</div>
         </div>
         <div style={{ minWidth: 0 }}>
           <b style={{ fontSize: 12.5, color: th.text }}>Bad records</b>
@@ -524,7 +529,7 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
                 <tr key={r.business_date} style={{ borderBottom: `1px solid ${th.bg}` }}>
                   <td style={{ padding: "8px 12px", fontFamily: MONO }}><span role="link" tabIndex={0} onClick={() => r.status !== "none" && go({ d: r.business_date })} style={{ color: BLUE, cursor: "pointer" }}>{r.business_date}</span></td>
                   <td style={{ padding: "8px 12px" }}><Chip bg={r.status === "red" ? "#fae0e2" : r.status === "amber" ? "#fdf1d8" : r.status === "none" ? "#f6f8fa" : "#e6f4f2"} fg={r.status === "red" ? RED : r.status === "amber" ? "#b8800f" : r.status === "none" ? MUTE : TEAL}>{r.status === "none" ? "no run" : STATUS_WORD[r.status]}</Chip></td>
-                  <td style={{ padding: "8px 12px", fontFamily: MONO, color: th.text }}>{fmtDur(r.duration_s)}</td>
+                  <td style={{ padding: "8px 12px", fontFamily: MONO, color: th.text }} title={stageTitle(r)}>{fmtDur(r.duration_s)}{stageText(r) ? <span style={{ color: th.sub, fontFamily: "inherit" }}> {stageText(r)}</span> : null}</td>
                   <td style={{ padding: "8px 12px", fontFamily: MONO, color: RED }}>{r.failed_task || ""}{r.error_code ? ` · ${r.error_code}` : ""}</td>
                   <td style={{ padding: "8px 12px", fontFamily: MONO, color: th.text }}>{(r.check_names || []).join(", ") || (r.failing_checks ? r.failing_checks : "")}</td>
                   <td style={{ padding: "8px 12px", fontFamily: MONO, color: (r.bad_rows || 0) ? RED : th.text }}>{r.bad_rows || 0}</td>
@@ -617,6 +622,35 @@ function LiveReadPanel({ th, p, date, read }) {
 }
 
 /* ------------------------------------------------------------------ level 3: run */
+/** "(ingestion 12m 10s · transformation 8m)" when the night's two stages are known apart. */
+function stageText(r) {
+  if (!r || (r.ingestion_s == null && r.transformation_s == null)) return "";
+  const parts = [];
+  if (r.ingestion_s != null) parts.push(`ingestion ${fmtDur(r.ingestion_s)}`);
+  if (r.transformation_s != null) parts.push(`transformation ${fmtDur(r.transformation_s)}`);
+  return `(${parts.join(" · ")})`;
+}
+function stageTitle(r) {
+  if (!r || !r.stages || !r.stages.length) return undefined;
+  return r.stages.map((x) => `${x.role}: ${fmtDur(x.duration_s)} · ${x.state || "?"} · ${x.tasks} task${x.tasks === 1 ? "" : "s"}`).join("\n");
+}
+
+/** Time taken: the night's stages, each run's duration and state, and the tasks that took longest (one per file when mapped). */
+function StagesPanel({ th, stages }) {
+  const total = stages.reduce((a, x) => a + (x.duration_s || 0), 0) || 1;
+  return (<div data-run-stages style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}>
+    <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}><b style={{ fontSize: 12.5, color: th.text }}>Time taken</b><span style={{ fontSize: 11, color: th.sub }}>the night as stages: files in, then the marts built; the longest tasks of each</span></div>
+    <div style={{ display: "flex", height: 10, marginTop: 8, borderRadius: 3, overflow: "hidden", background: "#e6ebef" }}>{stages.map((x) => <span key={x.role} title={`${x.role} ${fmtDur(x.duration_s)}`} style={{ width: `${Math.max(1, ((x.duration_s || 0) / total) * 100)}%`, background: x.role === "ingestion" ? NAVY : BLUE }} />)}</div>
+    <div style={{ display: "grid", gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))`, gap: 14, marginTop: 10 }}>
+      {stages.map((x) => <div key={x.role} data-run-stage={x.role} style={{ minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}><span style={{ display: "inline-block", width: 9, height: 9, background: x.role === "ingestion" ? NAVY : BLUE, borderRadius: 2 }} /><b style={{ fontSize: 12, color: th.text, textTransform: "capitalize" }}>{x.role}</b><span style={{ fontFamily: MONO, fontSize: 12, color: th.text }}>{fmtDur(x.duration_s)}</span><span style={{ fontSize: 11, color: x.state === "failed" ? RED : th.sub }}>{x.state || "?"} · {x.tasks} task{x.tasks === 1 ? "" : "s"}{x.failed_task ? ` · stopped at ${x.failed_task}` : ""}</span></div>
+        <div style={{ fontSize: 10.5, color: th.sub, marginTop: 4, fontFamily: MONO }}>{x.dag_id}</div>
+        {x.longest && x.longest.length > 0 && <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6, fontSize: 11.5 }}><tbody>{x.longest.map((t, i) => <tr key={i}><td style={{ padding: "2px 6px 2px 0", fontFamily: MONO, color: th.text }}>{t.task_id}{t.map_index != null && t.map_index >= 0 ? `[${t.map_index}]` : ""}</td><td style={{ padding: "2px 6px", fontFamily: MONO, color: th.text, textAlign: "right" }}>{fmtDur(t.duration_s)}</td><td style={{ padding: "2px 0 2px 6px", color: t.state === "failed" ? RED : th.sub }}>{t.state}</td></tr>)}</tbody></table>}
+      </div>)}
+    </div>
+  </div>);
+}
+
 function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings, go, crumbs, dagInit, collection, liveInit, filesInit, correctionsInit }) {
   const view = useMemo(() => pipelineView(p), [p]);
   const files = useFiles(p, date, filesInit, p.channel === "file");
@@ -666,11 +700,12 @@ function RunLevel({ t, th, p, date, hist, allDates, live, findings, setFindings,
         <b style={{ color: th.text, fontFamily: MONO }}>{date}</b>
         {r && r.status !== "none" ? <>
           <Chip bg={r.status === "red" ? "#fae0e2" : r.status === "amber" ? "#fdf1d8" : "#e6f4f2"} fg={r.status === "red" ? RED : r.status === "amber" ? "#b8800f" : TEAL}>{(r.state || STATUS_WORD[r.status] || "").toUpperCase()}</Chip>
-          <span>{fmtDur(r.duration_s)}{r.failed_task ? ` · stopped at ${r.failed_task}` : ""}{r.closed ? ` · date ${r.closed === "open" ? "still open" : `closed ${r.closed}`}` : ""}{r.illustrative ? (notCollected ? " · illustrative; not collected into the store" : "") : " · live"}</span>
+          <span>{fmtDur(r.duration_s)}{stageText(r) ? ` ${stageText(r)}` : ""}{r.failed_task ? ` · stopped at ${r.failed_task}` : ""}{r.closed ? ` · date ${r.closed === "open" ? "still open" : `closed ${r.closed}`}` : ""}{r.illustrative ? (notCollected ? " · illustrative; not collected into the store" : "") : " · live"}</span>
         </> : <span>{notCollected ? "not collected into the store for this business date" : "no run recorded for this business date"}</span>}
         {S && !S.live && <span role="link" tabIndex={0} onClick={() => { try { window.location.hash = "hub"; } catch { /* no window */ } }} style={{ marginLeft: "auto", color: BLUE, cursor: "pointer" }}>Replay this scenario in the Business view</span>}
       </div>
       {notCollected && <LiveReadPanel th={th} p={p} date={date} read={liveRead} />}
+      {r && r.stages && r.stages.length > 0 && <StagesPanel th={th} stages={r.stages} />}
       {dag && dag.available && <div data-run-dag style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px 12px" }}><LiveDag t={th} dag={dag} title={p.transformation_dag_id ? "Ingestion: what ran, task by task" : "What ran, task by task"} compact />{tdag && tdag.available && <div data-run-tdag style={{ marginTop: 8 }}><LiveDag t={th} dag={tdag} title="Transformation: what ran, task by task" compact /></div>}</div>}
       <CorrectionsPanel th={th} p={p} date={date} initial={correctionsInit && p.dag_id ? correctionsInit[`${p.dag_id}:${date}`] : undefined} />
       {p.channel === "file" && <FilesPanel th={th} files={files} date={date} />}

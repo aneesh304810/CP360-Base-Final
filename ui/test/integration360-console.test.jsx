@@ -408,3 +408,17 @@ console.log("-- channels in development stay demo; the attention list follows th
   ok((grid(evt).match(/data-demo="true"/g) || []).length > 0 && /demo: channel in development/.test(evt), "demo cells are marked and the legend says what demo means");
   ok(!/data-demo="true"/.test(grid(renderToStaticMarkup(<Integration360Console t={t} initial={{ ...base, query: { ch: "file" } }} />))), "Inbound files: no demo cell");
 }
+
+
+// the night as stages: history shows ingestion and transformation apart, and the run page lists the time taken
+{
+  const staged = { dags: { "file-pos": [{ business_date: "2026-11-27", run_key: "bbh_file_ingestion:scheduled__2026-11-27T04:15:00+00:00", state: "success", status: "green", duration_s: 545, ingestion_s: 65, transformation_s: 480,
+    failed_task: null, error_code: null, failing_checks: 0, check_names: [], warnings: 0, bad_rows: 0, note: false, completeness: "complete", timeliness: "on time", correctness: "clean", closed: "05:08",
+    stages: [{ role: "ingestion", dag_id: "bbh_file_ingestion", run_key: "k1", state: "success", duration_s: 65, tasks: 4, failed_task: null, longest: [{ task_id: "process_file", map_index: 3, duration_s: 41, state: "success" }] },
+             { role: "transformation", dag_id: "bbh_transformation_dag", run_key: "k2", state: "success", duration_s: 480, tasks: 3, failed_task: null, longest: [{ task_id: "dbt_intermediate", map_index: -1, duration_s: 300, state: "success" }] }] }] } };
+  const html = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-pos", tab: "history" }, history: staged }} />);
+  ok(html.includes("ingestion 1 min") && html.includes("transformation 8 min"), "the History table reads the two stages apart: " + (html.match(/\(ingestion[^)]*\)/) || [""])[0]);
+  ok(html.includes("data-stage-legend"), "the duration chart carries the stage legend");
+  const run = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-pos", d: "2026-11-27" }, history: staged }} />);
+  ok(run.includes("data-run-stages") && run.includes('data-run-stage="transformation"') && run.includes("process_file[3]") && run.includes("dbt_intermediate"), "the run page lists the time taken per stage with the longest tasks");
+}
