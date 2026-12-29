@@ -70,6 +70,9 @@ ok(!/Databricks|Lakeflow|Delta/.test(html), "no reference to another vendor's pr
 // a search without the full key shows the matching keys, never a value
 const rows = renderToStaticMarkup(<Integration360DataPoint t={t} date={BD} datasetId="positions" keyTextIn="" initial={{ datasets: DATASETS, rows: [{ TAXLOT_PORTFOLIO_ID: 2048, TRD_INSTRUMENT_ID: 7711, ACCOUNT_NUMBER: "ACCT-2048", INSTRUMENT_ID: 7711, business_date: BD }] }} onPick={(p) => picks.push(p)} />);
 ok(rows.includes('data-datapoint="rows"') && rows.includes("1 record match") && rows.includes("ACCT-2048") && !rows.includes("1,000") && (rows.match(/data-datapoint-field="/g) || []).length === 4, "a partial key lists matching records (keys only) with a field per key and search column", rows.slice(0, 200));
+// a 400 from the service (nothing to look for) is a hint, not a failure
+const hint = renderToStaticMarkup(<Integration360DataPoint t={t} date={BD} datasetId="positions" keyTextIn="" initial={{ datasets: DATASETS }} />);
+ok(hint.includes('data-datapoint="lookup"') && !hint.includes("data-datapoint-notice"), "with nothing typed the screen waits for a key and shows no notice");
 // the gate and the connection are explained, not thrown
 const denied = renderToStaticMarkup(<Integration360DataPoint t={t} date={BD} datasetId="positions" keyTextIn="" initial={{ datasets: { available: false, reason: "I360_ORACLE_DSN not set", gate: "host permission", datasets: DATASETS.datasets } }} />);
 ok(denied.includes('data-datapoint-notice="off"') && denied.includes("not connected for data point values") && denied.includes("I360_ORACLE_DSN not set"), "the hub not connected is a notice naming what to connect", denied.slice(0, 300));

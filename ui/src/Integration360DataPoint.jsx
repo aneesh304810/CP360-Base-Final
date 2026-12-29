@@ -34,6 +34,7 @@ export default function Integration360DataPoint({ t = {}, date, datasetId, keyTe
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(initial && initial.more !== undefined ? initial.more : null);   // prior dates, for the two clocks
+  const [hint, setHint] = useState(null);   // what to type, when Look up is pressed with nothing to look for
   useEffect(() => {
     if (!ds || !haveKey || (initial && initial.result !== undefined)) return;
     setBusy(true); setErr(null); setResult(null); setMore(null);
@@ -42,7 +43,9 @@ export default function Integration360DataPoint({ t = {}, date, datasetId, keyTe
   const lookUp = () => {
     if (!ds) return;
     const full = ds.key.every((c) => String(form[c] || "").trim());
-    if (full) { onPick && onPick({ ds: ds.id, k: keyText(form, ds.key) }); return; }
+    if (full) { setHint(null); onPick && onPick({ ds: ds.id, k: keyText(form, ds.key) }); return; }
+    if (![...ds.key, ...ds.search].some((c) => String(form[c] || "").trim())) { setHint(`Type ${ds.key.map(COL_WORD).join(" and ")} (the key), or ${ds.search.map(COL_WORD).join(" or ")}, then Look up.`); return; }
+    setHint(null);
     setBusy(true); setErr(null); setRows(null);
     integration360Api.datapointSearch(ds.id, form, date).then((r) => { setRows(r.rows || []); setBusy(false); }).catch((e) => { setErr(e); setBusy(false); });
   };
@@ -80,6 +83,7 @@ export default function Integration360DataPoint({ t = {}, date, datasetId, keyTe
     if (e.status === 503) return notice("off", "The hub is not connected for data point values.", `${e.detail || "the control connection is not set"}. Connect the control (RAW and registry) and staging (stage 2) connections in Admin.`);
     if (e.status === 502) return notice("off", "The hub could not answer this lookup.", e.detail || String(e.message || e));
     if (e.status === 404) return notice("off", "That dataset is not configured.", e.detail || "");
+    if (e.status === 400) return notice("hint", e.detail || "Nothing to look for.");
     return notice("off", "The service did not answer.", String(e.message || e).replace(/^\d{3}\s*/, ""));
   };
 
@@ -118,7 +122,7 @@ export default function Integration360DataPoint({ t = {}, date, datasetId, keyTe
           <td style={td}><button type="button" onClick={() => onPick && onPick({ ds: ds.id, k: keyText(r, ds.key) })} style={btn(false)}>versions</button></td></tr>)}</tbody></table>}
     </div>);
 
-  if (!haveKey) return <>{header}{explain(err)}{results}{!rows && !err && ds && <div style={{ fontSize: 12, color: P.sub, marginTop: 12 }}>Type a key, or an account and instrument, and press Look up. Pipeline time travel is one switch away: Pipelines, above.</div>}</>;
+  if (!haveKey) return <>{header}{hint && notice("hint", hint)}{explain(err)}{results}{!rows && !err && ds && <div style={{ fontSize: 12, color: P.sub, marginTop: 12 }}>Type a key, or an account and instrument, and press Look up. Pipeline time travel is one switch away: Pipelines, above.</div>}</>;
   if (err) return <>{header}{explain(err)}</>;
   if (!result) return <>{header}<div data-datapoint="loading" style={{ fontSize: 12, color: P.sub, marginTop: 12 }}>Reading every version of this record from the hub…</div></>;
 
