@@ -20,7 +20,7 @@ import { DOCS_SLIDES, LOADER_STEPS, LOADER_EXITS, REGISTRY_RULES, DBT_LAYERS, ON
 import { PLAYS, MOOD } from "../src/hubErrorPlays.js";
 import { ROLE, USES, GOVERNS, SOLVES, WITHOUT, I360, PIPELINE, STEP_DETAIL, DAG_DETAIL, POSITIONS_LINEAGE, SCENARIOS, businessMarkdown } from "../src/hubBusiness.js";
 import * as P from "../src/hubPipelines.js";
-import HubWires, { wireLayout, tracePath, hopsFor, wiresCsv, defaultShown, FOLD_ABOVE } from "../src/HubWires.jsx";
+import HubWires, { wireLayout, tracePath, hopsFor, wiresCsv, defaultShown, drillInto, FOLD_ABOVE } from "../src/HubWires.jsx";
 import { bigLineage } from "./bigLineage.js";
 import { mergeLive, caseFromFinding } from "../src/integration360Api.js";
 
@@ -177,12 +177,19 @@ console.log("-- a graph the size of the deployed lineage");
   const g = bigLineage();
   ok(g.nodes.length > 700 && g.edges.length > 700 && g.nodes.length > FOLD_ABOVE, `the synthetic graph is the deployed size: ${g.nodes.length} columns, ${g.edges.length} links`);
   const full = wireLayout(g), shown = defaultShown(g, g.focus), folded = wireLayout(g, (n) => shown.has(n.id));
-  ok(full.H > 4000 && folded.H < 1200, `folded, the picture is a screen tall, not a tower: full ${Math.round(full.H)}px, folded ${Math.round(folded.H)}px`);
+  ok(full.H > 4000 && folded.H < 800, `folded, the picture is a screen tall, not a tower: full ${Math.round(full.H)}px, folded ${Math.round(folded.H)}px`);
+  ok(folded.boxes.filter((b) => b.hidden && !b.rows.length).every((b) => b.h === 30) && folded.boxes.some((b) => b.hidden && b.rows.length && b.h === 30 + b.rows.length * 20 + 20), "a quiet table is one line; a table with shown rows ends in its fold row");
   ok(g.nodes.every((n) => folded.pos[n.id]) && folded.pos["SRC:TAXLOTS:TAXL_3"].folded === "SRC:TAXLOTS", "every column still has a place: a hidden one lands on its table's fold row");
   ok(shown.has(g.focus) && shown.has("SRC:ACCOUNTS:ACCO_2") && shown.has("STG1:raw_accounts:ACCO_2") && !shown.has("SRC:TAXLOTS:TAXL_3"), "what is shown by default: the failed column, its path, the absent file column; a quiet column stays folded");
   const html = renderToStaticMarkup(<HubWires t={tLight} graph={g} failed={g.focus} />);
-  ok(/data-wires-canvas="folded"/.test(html) && /\+\d+ columns( more)? ▸/.test(html) && /open all/.test(html) && /find a column/.test(html) && /stg_accounts\.acco_2 failed here/.test(html), "the big graph renders folded, with fold rows, open all, find, and the failed column named");
+  ok(/data-wires-canvas="folded"/.test(html) && /\+\d+ columns more ▸/.test(html) && /\d+ cols ▸/.test(html) && /open all/.test(html) && /find a column/.test(html) && /full screen/.test(html) && /stg_accounts\.acco_2 failed here/.test(html), "the big graph renders folded, with fold rows, one-line quiet tables, open all, find, full screen, and the failed column named");
   ok((html.match(/<path /g) || []).length < g.edges.length / 2, `wires between folded tables bundle into one: ${(html.match(/<path /g) || []).length} paths for ${g.edges.length} links`);
+  ok(/data-drill=""/.test(html) && /All 43 tables/.test(html) && /click a table to drill into it/.test(html), "table level first: the breadcrumb says all tables");
+  const d = drillInto(g, "STG2:stg_accounts");
+  ok(d.nodes.filter((n) => n.table === "stg_accounts").length === 26 && d.edges.every((e) => e.from.includes(":stg_accounts:") || e.to.includes(":stg_accounts:")) && new Set(d.nodes.map((n) => n.table)).size >= 3 && d.nodes.length < 120,
+     `drilling into a table keeps its columns and only the columns wired to them: ${d.nodes.length} columns, ${d.edges.length} links, ${new Set(d.nodes.map((n) => n.table)).size} tables`);
+  const dl = wireLayout(d);
+  ok(dl.H < 900 && dl.boxes.every((b) => !b.hidden), `the drilled picture opens every column it holds and stays a screen tall: ${Math.round(dl.H)}px`);
   const small = wireLayout(cashView.graph);
   ok(defaultShown(cashView.graph, null) === null && small.boxes.every((b) => !b.hidden), "a small graph still draws every column, as the Business view always did");
 }
