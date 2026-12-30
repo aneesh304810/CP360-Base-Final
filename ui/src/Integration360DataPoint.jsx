@@ -14,7 +14,7 @@ import { palette } from "./Integration360TimeTravelAll.jsx";
 const MONO = "ui-monospace, Menlo, Consolas, monospace";
 const COL_WORD = (c) => String(c || "").toLowerCase().replace(/_/g, " ");
 
-export default function Integration360DataPoint({ t = {}, date, datasetId, keyTextIn, onPick, onOpenNight, initial }) {
+export default function Integration360DataPoint({ t = {}, date, datasetId, keyTextIn, dmode = "record", onPick, onOpenNight, initial }) {
   const P = palette(t);
   const [cat, setCat] = useState(initial && initial.datasets !== undefined ? initial.datasets : null);
   const [catErr, setCatErr] = useState(null);
@@ -35,11 +35,30 @@ export default function Integration360DataPoint({ t = {}, date, datasetId, keyTe
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(initial && initial.more !== undefined ? initial.more : null);   // prior dates, for the two clocks
   const [hint, setHint] = useState(null);   // what to type, when Look up is pressed with nothing to look for
+  const [history, setHistory] = useState(initial && initial.history !== undefined ? initial.history : null);   // the key across every date
+  const [histErr, setHistErr] = useState(null);
+  const [changed, setChanged] = useState(initial && initial.changed !== undefined ? initial.changed : null);   // what the files of the date moved
+  const [scope, setScope] = useState((initial && initial.changed && initial.changed.scope) || "delivered");
+  const [showAllDates, setShowAllDates] = useState(false);
+  const mode = dmode === "changed" ? "changed" : "record";
+  // the key across every date: the frame the date is picked in
   useEffect(() => {
-    if (!ds || !haveKey || (initial && initial.result !== undefined)) return;
+    if (!ds || !haveKey || mode !== "record" || (initial && initial.history !== undefined)) return;
+    setHistory(null); setHistErr(null);
+    integration360Api.datapointHistory(ds.id, key).then(setHistory).catch(setHistErr);
+  }, [ds && ds.id, keyTextIn, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onDate = !!(history && history.dates && history.dates.some((x) => x.business_date === date));
+  useEffect(() => {
+    if (!ds || !haveKey || mode !== "record" || (initial && initial.result !== undefined)) return;
+    if (history && !onDate) { setResult(null); return; }   // the key has no record on this date: the history says which dates it has
     setBusy(true); setErr(null); setResult(null); setMore(null);
     integration360Api.datapointVersions(ds.id, key, date).then((r) => { setResult(r); setBusy(false); }).catch((e) => { setErr(e); setBusy(false); });
-  }, [ds && ds.id, keyTextIn, date]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ds && ds.id, keyTextIn, date, mode, history && onDate]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!ds || mode !== "changed" || (initial && initial.changed !== undefined)) return;
+    setBusy(true); setErr(null); setChanged(null);
+    integration360Api.datapointChanged(ds.id, date, scope).then((r) => { setChanged(r); setBusy(false); }).catch((e) => { setErr(e); setBusy(false); });
+  }, [ds && ds.id, date, mode, scope]); // eslint-disable-line react-hooks/exhaustive-deps
   const lookUp = () => {
     if (!ds) return;
     const full = ds.key.every((c) => String(form[c] || "").trim());
@@ -47,7 +66,7 @@ export default function Integration360DataPoint({ t = {}, date, datasetId, keyTe
     if (![...ds.key, ...ds.search].some((c) => String(form[c] || "").trim())) { setHint(`Type ${ds.key.map(COL_WORD).join(" and ")} (the key), or ${ds.search.map(COL_WORD).join(" or ")}, then Look up.`); return; }
     setHint(null);
     setBusy(true); setErr(null); setRows(null);
-    integration360Api.datapointSearch(ds.id, form, date).then((r) => { setRows(r.rows || []); setBusy(false); }).catch((e) => { setErr(e); setBusy(false); });
+    integration360Api.datapointSearch(ds.id, form, null).then((r) => { setRows(r.rows || []); setBusy(false); }).catch((e) => { setErr(e); setBusy(false); });
   };
   const widen = () => {
     if (!result || !ds) return;
@@ -88,25 +107,36 @@ export default function Integration360DataPoint({ t = {}, date, datasetId, keyTe
   };
 
   // ---------------------------------------------------------------- the lookup
+  const pill = (on) => ({ font: "inherit", fontSize: 11.5, fontWeight: 700, padding: "5px 12px", border: "none", cursor: "pointer", background: on ? P.navy : P.panel, color: on ? "#fff" : P.text });
   const header = (
     <div data-datapoint="lookup" style={{ ...panel, marginTop: 12 }}>
       <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
+        <div data-datapoint-mode style={{ display: "flex", border: `1px solid ${P.border}`, borderRadius: 3, overflow: "hidden", alignSelf: "flex-end" }}>
+          <button type="button" aria-pressed={mode === "record"} onClick={() => onPick && onPick({ ds: ds && ds.id, k: keyTextIn || null, dm: "record" })} style={pill(mode === "record")}>One record</button>
+          <button type="button" aria-pressed={mode === "changed"} onClick={() => onPick && onPick({ ds: ds && ds.id, k: keyTextIn || null, dm: "changed" })} style={pill(mode === "changed")}>What changed on {date}</button>
+        </div>
         <label style={{ fontSize: 11, color: P.sub }}>record<br />
           <select data-datapoint-dataset value={ds ? ds.id : ""} onChange={(e) => onPick && onPick({ ds: e.target.value, k: null })} style={{ ...input, minWidth: 190 }}>
             {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             {!datasets.length && <option value="">no dataset configured</option>}
           </select>
         </label>
-        {ds && [...ds.search, ...ds.key].map((c) => (
+        {mode === "record" && ds && [...ds.search, ...ds.key].map((c) => (
           <label key={c} style={{ fontSize: 11, color: P.sub }}>{COL_WORD(c)}{ds.key.includes(c) ? " (key)" : ""}<br />
             <input data-datapoint-field={c} value={form[c] || ""} onChange={(e) => setForm({ ...form, [c]: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") lookUp(); }} style={input} />
           </label>))}
-        <label style={{ fontSize: 11, color: P.sub }}>business date<br /><span style={{ ...input, display: "inline-block", fontFamily: MONO, background: P.panel2 }}>{date}</span></label>
-        <button type="button" data-datapoint-lookup onClick={lookUp} disabled={!ds || busy} style={btn(true)}>{busy ? "Reading…" : "Look up"}</button>
+        {mode === "record" && <button type="button" data-datapoint-lookup onClick={lookUp} disabled={!ds || busy} style={btn(true)}>{busy ? "Reading…" : "Look up"}</button>}
+        {mode === "changed" && <div data-datapoint-scope style={{ display: "flex", border: `1px solid ${P.border}`, borderRadius: 3, overflow: "hidden", alignSelf: "flex-end" }}>
+          <button type="button" aria-pressed={scope === "delivered"} onClick={() => setScope("delivered")} style={pill(scope === "delivered")} title="the change files delivered on this date, against what the hub held before">files of the date</button>
+          <button type="button" aria-pressed={scope === "record"} onClick={() => setScope("record")} disabled={!(ds && ds.as_of)} style={{ ...pill(scope === "record"), opacity: ds && ds.as_of ? 1 : 0.5 }} title="the records OF this date that later files corrected">records of the date</button>
+        </div>}
         <span style={{ fontSize: 11, color: P.sub, flex: "1 1 220px" }}>Read live from the hub when you look; nothing is copied into Integration 360. Every lookup is written down (who, which key, when).{cat && cat.gate ? ` Gate: ${cat.gate}.` : ""}</span>
       </div>
-      {ds && <div style={{ fontSize: 11, color: P.sub, marginTop: 8 }}>
-        Versions come from <b>{ds.versions.map((v) => v.table).join(", ")}</b> (each row stamped with the file and row it came from); "now" is <b>{ds.now ? ds.now.table : "not configured"}</b>. Use the date stepper above to change the business date.
+      {ds && mode === "record" && <div style={{ fontSize: 11, color: P.sub, marginTop: 8 }}>
+        Type a key, or an account and instrument, and Look up: the search runs across every date. Versions come from <b>{ds.versions.map((v) => v.table).join(", ")}</b> (each row stamped with the file and row it came from); "now" is <b>{ds.now ? ds.now.table : "not configured"}</b>.
+      </div>}
+      {ds && mode === "changed" && <div style={{ fontSize: 11, color: P.sub, marginTop: 8 }}>
+        Every record the change feed moved: each row of the change files is set against the version the hub held before it, and only the ones where a value moved are listed. Use the date stepper above to move the date.
       </div>}
     </div>);
 
@@ -114,17 +144,80 @@ export default function Integration360DataPoint({ t = {}, date, datasetId, keyTe
   if (cat && cat.available === false) return <>{header}{notice("off", "The hub is not connected for data point values.", `${cat.reason}. Connect the control and staging connections in Admin; the datasets are configured.`)}</>;
 
   // ---------------------------------------------------------------- search results
-  const results = rows && !haveKey && (
+  const results = rows && !haveKey && mode === "record" && (
     <div data-datapoint="rows" style={panel}>
-      <div style={{ fontSize: 12.5, fontWeight: 700, color: P.text, marginBottom: 6 }}>{rows.length ? `${rows.length} record${rows.length === 1 ? "" : "s"} match on ${date} · pick one` : `No record matches on ${date}.`}</div>
-      {rows.length > 0 && <table style={{ borderCollapse: "collapse", width: "100%" }}><thead><tr>{[...ds.key, ...ds.search.filter((c) => !ds.key.includes(c))].map((c) => <th key={c} style={th}>{COL_WORD(c)}</th>)}<th style={th}>business date</th><th style={th} /></tr></thead>
-        <tbody>{rows.map((r, i) => <tr key={i} data-datapoint-row>{[...ds.key, ...ds.search.filter((c) => !ds.key.includes(c))].map((c) => <td key={c} style={{ ...td, fontFamily: MONO }}>{fmtVal(r[c])}</td>)}<td style={{ ...td, fontFamily: MONO }}>{r.business_date}</td>
-          <td style={td}><button type="button" onClick={() => onPick && onPick({ ds: ds.id, k: keyText(r, ds.key) })} style={btn(false)}>versions</button></td></tr>)}</tbody></table>}
+      <div style={{ fontSize: 12.5, fontWeight: 700, color: P.text, marginBottom: 6 }}>{rows.length ? `${rows.length} record${rows.length === 1 ? "" : "s"} match across every date · pick one to see its history` : "No record matches on any date."}</div>
+      {rows.length > 0 && <table style={{ borderCollapse: "collapse", width: "100%" }}><thead><tr>{[...ds.key, ...ds.search.filter((c) => !ds.key.includes(c))].map((c) => <th key={c} style={th}>{COL_WORD(c)}</th>)}<th style={th}>first seen</th><th style={th}>last seen</th><th style={{ ...th, textAlign: "right" }}>dates</th><th style={th} /></tr></thead>
+        <tbody>{rows.map((r, i) => <tr key={i} data-datapoint-row>{[...ds.key, ...ds.search.filter((c) => !ds.key.includes(c))].map((c) => <td key={c} style={{ ...td, fontFamily: MONO }}>{fmtVal(r[c])}</td>)}
+          <td style={{ ...td, fontFamily: MONO }}>{r.first_seen || r.business_date}</td><td style={{ ...td, fontFamily: MONO }}>{r.last_seen || r.business_date}</td><td style={{ ...td, fontFamily: MONO, textAlign: "right" }}>{r.dates_seen != null ? fmtVal(r.dates_seen) : "·"}</td>
+          <td style={td}><button type="button" onClick={() => onPick && onPick({ ds: ds.id, k: keyText(r, ds.key), end: r.last_seen || r.business_date })} style={btn(false)}>history</button></td></tr>)}</tbody></table>}
     </div>);
 
+  // ---------------------------------------------------------------- what changed on the date
+  if (mode === "changed") {
+    const c = changed;
+    const kcols = (c && c.key_columns) || (ds ? ds.key : []);
+    const list = (c && c.rows) || [];
+    const zone0 = zoneName((c && c.tz) || null);
+    return (<div data-datapoint="changed" style={{ fontFamily: P.font }}>
+      {header}{explain(err)}
+      {!c && !err && <div data-datapoint="loading" style={{ fontSize: 12, color: P.sub, marginTop: 12 }}>Reading the change files of {date} from the hub…</div>}
+      {c && <div style={panel}>
+        <div data-datapoint-changed-summary style={{ fontSize: 13.5, lineHeight: 1.5, color: P.text, borderLeft: `4px solid ${list.length ? P.waiting : P.complete}`, padding: "8px 14px", background: list.length ? P.warningBg : P.successBg, borderRadius: 3 }}>
+          <b>{c.name} · {c.scope === "record" ? `records of ${date} corrected by later files` : `the change files of ${date}`}.</b>{" "}
+          {c.reason ? c.reason : `${fmtVal(c.counts.read)} change row${c.counts.read === 1 ? "" : "s"} read${c.counts.truncated ? " (the first; narrow the date to see the rest)" : ""}: ${fmtVal(list.length)} moved a value, ${fmtVal(c.counts.unchanged)} re-sent what the hub already held.`}
+        </div>
+        {list.length > 0 && <table style={{ borderCollapse: "collapse", width: "100%", marginTop: 8 }}><thead><tr>{kcols.map((k) => <th key={k} style={th}>{COL_WORD(k)}</th>)}<th style={th}>record of</th><th style={th}>what moved</th><th style={th}>carried by</th><th style={th}>known at ({zone0})</th><th style={th} /></tr></thead>
+          <tbody>{list.map((r, i) => <tr key={i} data-datapoint-changed-row>
+            {kcols.map((k) => <td key={k} style={{ ...td, fontFamily: MONO }}>{fmtVal(r.key[k])}</td>)}
+            <td style={{ ...td, fontFamily: MONO }}>{r.record_date || "·"}{r.prior ? <div style={{ fontSize: 10.5, color: P.sub }}>against the {r.prior.kind === "delivery" ? "delivery" : `change of ${r.prior.file_date}`}</div> : <div style={{ fontSize: 10.5, color: P.sub }}>no earlier version found</div>}</td>
+            <td style={td}>{r.changes.map((ch) => <div key={ch.column} style={{ fontFamily: MONO, whiteSpace: "nowrap" }}><span style={{ color: P.sub }}>{COL_WORD(ch.column)}</span> {fmtVal(ch.from)} <span style={{ color: P.failed, fontWeight: 700 }}>→ {fmtVal(ch.to)}</span></div>)}
+              {r.adjustment && r.adjustment.differs && <div data-datapoint-adjustment style={{ fontFamily: MONO, fontSize: 11, color: P.sub }}>stated by the file: {COL_WORD(r.adjustment.type)} {fmtVal(r.adjustment.from)} → {fmtVal(r.adjustment.to)}</div>}</td>
+            <td style={{ ...td, fontSize: 11 }}>{r.file && r.file.name ? r.file.name : "·"}{r.file && r.file.row != null ? ` · row ${fmtVal(r.file.row)}` : ""}{r.changed_on ? <div style={{ color: P.sub }}>source says changed {r.changed_on}</div> : null}</td>
+            <td style={{ ...td, fontFamily: MONO, whiteSpace: "nowrap" }}>{r.known_at ? whenSaid(utcToZone(r.known_at, (c && c.tz) || null)) : "·"}</td>
+            <td style={td}><button type="button" onClick={() => onPick && onPick({ ds: ds.id, k: keyText(r.key, kcols), end: r.record_date || date, dm: "record" })} style={btn(false)}>open</button></td>
+          </tr>)}</tbody></table>}
+        {c.sources && c.sources.some((x) => !x.ok) && <div style={{ fontSize: 11, color: P.failed, marginTop: 6 }}>Not read: {c.sources.filter((x) => !x.ok).map((x) => `${x.table} (${x.reason})`).join("; ")}</div>}
+      </div>}
+    </div>);
+  }
+
+  // ---------------------------------------------------------------- the key across every date
+  const histPanel = haveKey && (history || histErr) && (() => {
+    if (histErr) return explain(histErr);
+    const h = history;
+    const all = h.dates || [];
+    const m = (h.measures && h.measures[0]) || null;
+    const shown = showAllDates || all.length <= 8 ? all : all.slice(0, 8);
+    const sm = h.summary || {};
+    return (<div data-datapoint="history" style={panel}>
+      <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap" }}>
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: P.text }}>{h.name} · {Object.entries(h.key).map(([k, val]) => `${COL_WORD(k)} ${val}`).join(" · ")} · across dates</div>
+        <span data-datapoint-history-summary style={{ fontSize: 11.5, color: P.sub }}>{all.length ? `seen on ${fmtVal(sm.dates)} date${sm.dates === 1 ? "" : "s"} (${sm.first} to ${sm.last}) · ${fmtVal(sm.corrected)} corrected after delivery · ${fmtVal(sm.now_differs)} where stage 2 differs from the latest file` : "the hub holds no row for this key on any date"}</span>
+      </div>
+      {all.length > 0 && <table style={{ borderCollapse: "collapse", width: "100%", marginTop: 6 }}><thead><tr><th style={th}>business date</th><th style={th}>delivered</th><th style={{ ...th, textAlign: "right" }}>versions</th><th style={{ ...th, textAlign: "right" }}>corrections</th><th style={th}>{m ? COL_WORD(m) : "value"} · original → latest</th><th style={th}>stage 2 now</th><th style={th}>latest known</th><th style={th} /></tr></thead>
+        <tbody>{shown.map((x) => {
+          const on = x.business_date === date;
+          const tone0 = x.now_differs ? P.failed : x.corrections ? P.waiting : x.delivered ? P.complete : P.idle;
+          return (<tr key={x.business_date} data-datapoint-date={x.business_date} aria-pressed={on} onClick={() => onPick && onPick({ ds: ds.id, k: keyTextIn, end: x.business_date })} style={{ background: on ? P.panel2 : "transparent", cursor: "pointer" }}>
+            <td style={{ ...td, fontFamily: MONO, fontWeight: on ? 700 : 400 }}><span style={{ display: "inline-block", width: 9, height: 9, borderRadius: 9, background: tone0, marginRight: 6, verticalAlign: "middle" }} />{x.business_date}</td>
+            <td style={td}>{x.delivered ? "yes" : <span style={{ color: P.waiting }}>change feed only</span>}</td>
+            <td style={{ ...td, fontFamily: MONO, textAlign: "right" }}>{fmtVal(x.versions)}</td>
+            <td style={{ ...td, fontFamily: MONO, textAlign: "right", color: x.corrections ? P.waiting : P.sub, fontWeight: x.corrections ? 700 : 400 }}>{fmtVal(x.corrections)}</td>
+            <td style={{ ...td, fontFamily: MONO }}>{m ? <>{fmtVal(x.original ? x.original[m] : null)}{x.latest && x.original && x.latest[m] !== x.original[m] ? <span style={{ color: P.waiting, fontWeight: 700 }}>{" → " + fmtVal(x.latest[m])}</span> : null}</> : "·"}</td>
+            <td style={{ ...td, fontFamily: MONO, color: x.now_differs ? P.failed : P.text, fontWeight: x.now_differs ? 700 : 400 }}>{x.now && m ? fmtVal(x.now[m]) + (x.now_differs ? " ≠" : "") : <span style={{ color: P.sub }}>no row</span>}</td>
+            <td style={{ ...td, fontFamily: MONO, whiteSpace: "nowrap" }}>{x.latest_known_at ? whenSaid(utcToZone(x.latest_known_at, h.tz || null)) : "·"}</td>
+            <td style={td}>{on ? <span style={{ fontSize: 11, color: P.sub }}>shown below</span> : <span style={{ fontSize: 11, color: P.loading, textDecoration: "underline" }}>open</span>}</td>
+          </tr>);
+        })}</tbody></table>}
+      {all.length > 8 && <button type="button" data-datapoint-history-more onClick={() => setShowAllDates(!showAllDates)} style={{ ...btn(false), marginTop: 6 }}>{showAllDates ? "fewer dates" : `all ${all.length} dates`}</button>}
+      {all.length > 0 && !onDate && <div data-datapoint-notice="hint" style={{ fontSize: 12, color: P.sub, marginTop: 8 }}>No row for this key on {date}. Pick a date above; the latest is {sm.last}.</div>}
+    </div>);
+  })();
+
   if (!haveKey) return <>{header}{hint && notice("hint", hint)}{explain(err)}{results}{!rows && !err && ds && <div style={{ fontSize: 12, color: P.sub, marginTop: 12 }}>Type a key, or an account and instrument, and press Look up. Pipeline time travel is one switch away: Pipelines, above.</div>}</>;
-  if (err) return <>{header}{explain(err)}</>;
-  if (!result) return <>{header}<div data-datapoint="loading" style={{ fontSize: 12, color: P.sub, marginTop: 12 }}>Reading every version of this record from the hub…</div></>;
+  if (err) return <>{header}{histPanel}{explain(err)}</>;
+  if (!result) return <>{header}{histPanel}{!(history && !onDate) && <div data-datapoint="loading" style={{ fontSize: 12, color: P.sub, marginTop: 12 }}>Reading every version of this record from the hub…</div>}</>;
 
   // ---------------------------------------------------------------- the story
   const vs = result.versions || [];
@@ -144,6 +237,7 @@ export default function Integration360DataPoint({ t = {}, date, datasetId, keyTe
   return (
     <div data-datapoint="versions" style={{ fontFamily: P.font }}>
       {header}
+      {histPanel}
       <div style={panel}>
         <div data-datapoint-sentence style={{ fontSize: 13.5, lineHeight: 1.5, color: P.text, borderLeft: `4px solid ${bandTone}`, padding: "8px 14px", background: bandBg, borderRadius: 3 }}>
           <b>{result.name} · {Object.entries(result.key).map(([k, val]) => `${COL_WORD(k)} ${val}`).join(" · ")} · {result.business_date}.</b> {story}

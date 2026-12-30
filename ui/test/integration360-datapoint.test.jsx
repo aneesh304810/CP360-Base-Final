@@ -82,6 +82,43 @@ ok(con.includes("data-time-mode") && /aria-pressed="true"[^>]*>Data</.test(con) 
 const con2 = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-12-17T12:00:00Z", query: { view: "time", period: "day", end: BD }, timelines: { business_date: BD, moments: [], pipelines: [], axis: {}, day_kind: "business", tz: TZ }, health: { ok: true, sources: {} }, collection: null, live: null, history: { dags: {} } }} />);
 ok(con2.includes("data-time-mode") && /aria-pressed="true"[^>]*>Pipelines</.test(con2) && />week</.test(con2) && !con2.includes('data-datapoint="'), "in pipelines mode the switch reads Pipelines and the period pills are back");
 
+/* ---------------------------------------------------------------- the key across dates, and what changed on a date */
+const HISTORY = {
+  dataset: "positions", name: "End-of-day positions", pipeline: "file-pos", key: { TAXLOT_PORTFOLIO_ID: "2048", TRD_INSTRUMENT_ID: "7711" }, measures: M, as_of: "AS_OF_DATE", tz: TZ,
+  dates: [
+    { business_date: "2026-12-18", delivered: true, versions: 1, changes: 0, corrections: 0, original: vals(100, 24231), latest: vals(100, 24231), latest_known_at: "2026-12-19T07:12:00", now: vals(100, 24231), now_differs: false, files: ["GWP_Out_EodPositions_20261218.out"] },
+    { business_date: "2026-12-17", delivered: true, versions: 1, changes: 0, corrections: 0, original: vals(100, 24231), latest: vals(100, 24231), latest_known_at: "2026-12-18T07:11:00", now: vals(1000, 242310), now_differs: true, files: ["GWP_Out_EodPositions_20261217.out"] },
+    { business_date: BD, delivered: true, versions: 3, changes: 2, corrections: 1, original: vals(1000, 242310), latest: vals(100, 24231), latest_known_at: "2026-12-21T07:18:00", now: vals(100, 24231), now_differs: false, files: ["GWP_Out_EodPositions_20261216.out", "GWP_Out_EodChangedPositions_20261219.out"] },
+    { business_date: "2026-11-23", delivered: false, versions: 1, changes: 1, corrections: 0, original: vals(-452379.49, 452379.49), latest: vals(-452379.49, 452379.49), latest_known_at: "2026-12-18T02:00:00", now: null, now_differs: false, files: ["GWP_Out_EodChangedPositions_20261204.out"] },
+  ],
+  summary: { dates: 4, corrected: 1, now_differs: 1, first: "2026-11-23", last: "2026-12-18" }, sources: [] };
+const withHist = renderToStaticMarkup(<Integration360DataPoint t={t} date={BD} datasetId="positions" keyTextIn="TAXLOT_PORTFOLIO_ID=2048;TRD_INSTRUMENT_ID=7711" onPick={(p) => picks.push(p)} initial={{ datasets: DATASETS, result: RESULT, history: HISTORY }} />);
+ok(withHist.includes('data-datapoint="history"') && (withHist.match(/data-datapoint-date="/g) || []).length === 4 && /aria-pressed="true"[^>]*>[\s\S]*?2026-12-16/.test(withHist.slice(withHist.indexOf('data-datapoint-date="2026-12-16"') - 60)),
+   "above the story, the key's dates: one row per business date, the date on the stepper marked");
+ok(withHist.includes("seen on 4 dates (2026-11-23 to 2026-12-18) · 1 corrected after delivery · 1 where stage 2 differs from the latest file") && withHist.includes("change feed only") && withHist.includes("→ 100") && withHist.includes("1,000 ≠"),
+   "the summary line, a date known only from the change feed, the original → latest value, and stage 2 disagreeing marked");
+ok(withHist.includes('data-datapoint="versions"') && withHist.includes("shown below") && withHist.includes("data-datapoint-mode") && /aria-pressed="true"[^>]*>One record</.test(withHist) && withHist.includes("What changed on 2026-12-16"),
+   "the story still follows for the date on the stepper; the header carries the One record | What changed switch");
+// the key has no row on the stepper's date: the history says which dates it has, no story is asked for
+const offDate = renderToStaticMarkup(<Integration360DataPoint t={t} date="2026-12-10" datasetId="positions" keyTextIn="TAXLOT_PORTFOLIO_ID=2048;TRD_INSTRUMENT_ID=7711" initial={{ datasets: DATASETS, history: HISTORY, result: null }} />);
+ok(offDate.includes('data-datapoint="history"') && offDate.includes("No row for this key on 2026-12-10. Pick a date above; the latest is 2026-12-18.") && !offDate.includes('data-datapoint="loading"') && !offDate.includes('data-datapoint="versions"'),
+   "off a date the key has, the history stands alone with a hint naming the latest date", offDate.slice(-300));
+// a search without the full key runs across every date and says when each key was seen
+const rowsAll = renderToStaticMarkup(<Integration360DataPoint t={t} date={BD} datasetId="positions" keyTextIn="" initial={{ datasets: DATASETS, rows: [{ TAXLOT_PORTFOLIO_ID: 2048, TRD_INSTRUMENT_ID: 7711, ACCOUNT_NUMBER: "ACCT-2048", INSTRUMENT_ID: 7711, business_date: "2026-12-18", first_seen: "2026-11-23", last_seen: "2026-12-18", dates_seen: 4 }] }} onPick={(p) => picks.push(p)} />);
+ok(rowsAll.includes("1 record match across every date") && rowsAll.includes("2026-11-23") && rowsAll.includes(">4<") && rowsAll.includes(">history<"), "the search lists each key with first seen, last seen and how many dates", rowsAll.slice(0, 200));
+// what changed on a date: the records the change files moved, each against the version held before
+const CHANGED = { dataset: "positions", name: "End-of-day positions", pipeline: "file-pos", business_date: "2026-12-19", scope: "delivered", measures: M, key_columns: ["TAXLOT_PORTFOLIO_ID", "TRD_INSTRUMENT_ID"], tz: TZ,
+  rows: [{ key: { TAXLOT_PORTFOLIO_ID: "2048", TRD_INSTRUMENT_ID: "7711" }, record_date: BD, file_date: "2026-12-19", known_at: "2026-12-20T07:20:00", known_at_exact: true, changed_on: "2026-12-18",
+           file: { registry_id: 455, name: "GWP_Out_EodChangedPositions_20261219.out", row: 3 }, prior: { kind: "delivery", file_date: BD },
+           changes: [{ column: "QUANTITY_HELD", from: 1000, to: 100 }, { column: "MARKET_VALUE_IN_ASSET_CURRENCY", from: 242310, to: 24231 }], adjustment: null, context: {}, values: vals(100, 24231) }],
+  counts: { read: 184, changed: 1, unchanged: 183, records: 184, truncated: false }, sources: [] };
+const ch2 = renderToStaticMarkup(<Integration360DataPoint t={t} date="2026-12-19" datasetId="positions" keyTextIn="" dmode="changed" onPick={(p) => picks.push(p)} initial={{ datasets: DATASETS, changed: CHANGED }} />);
+ok(ch2.includes('data-datapoint="changed"') && /aria-pressed="true"[^>]*>What changed on 2026-12-19</.test(ch2) && ch2.includes("184 change rows read: 1 moved a value, 183 re-sent what the hub already held") && (ch2.match(/data-datapoint-changed-row/g) || []).length === 1,
+   "in changed mode the screen says how many rows the files carried and lists only the ones that moved a value", ch2.slice(0, 300));
+ok(ch2.includes("quantity held</span> 1,000 <span") && ch2.includes("→ 100") && ch2.includes("against the delivery") && ch2.includes("GWP_Out_EodChangedPositions_20261219.out · row 3") && ch2.includes("source says changed 2026-12-18") && ch2.includes("data-datapoint-scope") && !ch2.includes("data-datapoint-field="),
+   "each row: the columns that moved from → to, what it was compared against, the file and row, the source's own change date; the scope switch replaces the key fields");
+ok(!/Databricks|Lakeflow|Delta/.test(withHist + ch2), "no reference to another vendor's product");
+
 console.log(BAD ? `${BAD} assertion(s) failed` : "all datapoint tests pass");
 if (BAD) process.exit(1);
 

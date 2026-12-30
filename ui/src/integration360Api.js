@@ -55,6 +55,9 @@ export const integration360Api = {
   datapointDatasets: () => _callD("/integration360/datapoint/datasets"),
   datapointSearch: (dataset, terms, business_date) => _callD(`/integration360/datapoint/search?dataset=${encodeURIComponent(dataset)}${business_date ? `&business_date=${business_date}` : ""}${_terms(terms)}`),
   datapointVersions: (dataset, key, business_date) => _callD(`/integration360/datapoint/versions?dataset=${encodeURIComponent(dataset)}&business_date=${business_date}${_terms(key)}`),
+  // one key across every date it was seen on; the records a change file moved on a date (scope delivered) or the records of the date corrected later (scope record)
+  datapointHistory: (dataset, key) => _callD(`/integration360/datapoint/history?dataset=${encodeURIComponent(dataset)}${_terms(key)}`),
+  datapointChanged: (dataset, business_date, scope = "delivered") => _callD(`/integration360/datapoint/changed?dataset=${encodeURIComponent(dataset)}&business_date=${business_date}&scope=${scope}`),
   timelinesRange: (to, days = 5) => _call(`/integration360/timelines/range?to=${to}&days=${days}`),
   calendar: (from, to) => _call(`/integration360/calendar?from=${from}&to=${to}`),
   timeline: (dag, business_date, q = {}, opts = {}) => _call(`/integration360/timeline/${encodeURIComponent(dag)}?date=${business_date}${q.as_of ? `&as_of=${encodeURIComponent(q.as_of)}` : ""}${q.compare ? `&compare=${encodeURIComponent(q.compare)}` : ""}`, opts),
