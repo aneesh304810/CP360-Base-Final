@@ -208,7 +208,8 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
   const fit = () => { const el = box.current; if (!el) return; const r = el.getBoundingClientRect(); setZoom(Math.max(0.2, Math.min(1, (r.width - 16) / L.W, (boxH() - 16) / L.H))); };
   const fitWidth = () => { const el = box.current; if (!el) return; const r = el.getBoundingClientRect(); setZoom(Math.max(0.25, Math.min(1, (r.width - 16) / L.W))); };
   // first sight: the whole picture when that keeps the text readable (zoom of a half or more), else the width, and scroll
-  const fitFirst = () => { const el = box.current; if (!el) return; const r = el.getBoundingClientRect(); const all = Math.min(1, (r.width - 16) / L.W, (boxH() - 16) / L.H); setZoom(all >= 0.5 ? all : Math.max(0.25, Math.min(1, (r.width - 16) / L.W))); };
+  const READ_ZOOM = 0.8;
+  const fitFirst = () => { const el = box.current; if (!el) return; const r = el.getBoundingClientRect(); const all = Math.min(1, (r.width - 16) / L.W, (boxH() - 16) / L.H); setZoom(all >= READ_ZOOM ? all : Math.max(READ_ZOOM, Math.min(1, (r.width - 16) / L.W))); };
   useEffect(() => { fitFirst(); }, [L.W, L.H, full]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setBudget(boxH()); }, [full]); // eslint-disable-line react-hooks/exhaustive-deps  the screen decides how many tables open
   useEffect(() => {
@@ -323,7 +324,7 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
             const mx = (a.x + a.w + b.x) / 2, my = (a.y + b.y) / 2;
             const x = n > 1 ? Math.min(6, 1 + Math.log2(n + 1) * 1.2) : 1.2;
             return (
-              <g key={`b${i}`} opacity={onlyX && !m.transformed ? 0.06 : tr ? 0.1 : 0.45}>
+              <g key={`b${i}`} opacity={onlyX && !m.transformed ? 0.08 : tr ? 0.3 : 0.6}>
                 <path d={wirePath(a, b)} fill="none" stroke={m.transformed ? "#e67e22" : "#9aa7b2"} strokeWidth={x} />
                 {n > 1 && <text x={mx} y={my - 4} fontSize="8.5" textAnchor="middle" fill={muted} style={{ fontFamily: MONO }}>{n}</text>}
                 <title>{`${n} column link${n === 1 ? "" : "s"} between folded columns · open a table to see them`}</title>
@@ -338,21 +339,21 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
             const c = red ? "#c1113a" : op.c;
             const same = a.x === b.x, mx = same ? a.x + a.w + 16 : (a.x + a.w + b.x) / 2, my = (a.y + b.y) / 2;
             return (
-              <g key={i} opacity={dim ? 0.06 : lit ? 0.9 : 0.14}>
-                <path d={wirePath(a, b)} fill="none" stroke={c} strokeWidth={lit ? (red ? 2.4 : 1.8) : 1.2} strokeDasharray={e.kind === "phys" ? "5 4" : undefined} />
+              <g key={i} opacity={dim ? 0.08 : lit ? 1 : 0.42}>
+                <path d={wirePath(a, b)} fill="none" stroke={c} strokeWidth={lit ? (red ? 2.6 : 2) : 1.4} strokeDasharray={e.kind === "phys" ? "5 4" : undefined} />
                 {op.transformed && <circle cx={mx} cy={my} r={lit ? 4 : 3} fill={c} stroke="#fff" strokeWidth="1.2" />}
                 {lit && tr && e.label && <text x={mx} y={my - 7} fontSize="8.5" textAnchor="middle" fill={c} style={{ fontFamily: MONO, fontWeight: 600 }}>{e.label}</text>}
                 <title>{`${byId[e.from]?.column} → ${byId[e.to]?.column} · ${op.label}${e.transform ? `\n${e.transform}` : ""}`}</title>
               </g>);
           })}
           {L.boxes.map((b) => (
-            <g key={b.key} opacity={!tr || b.rows.some((n) => onPath(n.id)) ? 1 : 0.55} data-table={b.key} data-folded={b.hidden ? b.hidden : undefined}>
+            <g key={b.key} opacity={!tr || b.rows.some((n) => onPath(n.id)) ? 1 : 0.82} data-table={b.key} data-folded={b.hidden ? b.hidden : undefined}>
               <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="5" fill={panel} stroke={border} />
               <rect x={b.x} y={b.y} width={b.w} height="3" rx="1.5" fill={STAGE_C[b.stage]} />
               <g onClick={() => big && !drill && toggleTable(b.key)} style={{ cursor: big && !drill ? "pointer" : "default" }} data-table-open={big && !drill ? (openSet.has(b.key) ? "yes" : "no") : undefined}>
                 <rect x={b.x} y={b.y + 3} width={b.w - (big ? 22 : 0)} height={HEAD - 3} fill="transparent" />
-                <text x={b.x + 9} y={b.y + 20} fontSize="10.5" fill={b.hidden && !b.rows.length && failed && failed.startsWith(b.key + ":") ? "#c1113a" : drill === b.key ? text : sub} style={{ fontFamily: MONO, fontWeight: drill === b.key || (b.hidden && !b.rows.length && failed && failed.startsWith(b.key + ":")) ? 700 : 400 }}>{b.hidden && !b.rows.length && failed && failed.startsWith(b.key + ":") ? "✖ " : ""}{b.table.length > 22 ? b.table.slice(0, 21) + "…" : b.table}<title>{`${b.table} · ${b.all} columns${big ? (drill === b.key ? " · click to go back" : " · click to drill in") : ""}`}</title></text>
-                <text x={b.x + b.w - (big ? 26 : 8)} y={b.y + 20} fontSize="9" textAnchor="end" fill={muted} style={{ fontFamily: MONO }}>{b.hidden && !b.rows.length ? `${b.all} cols ▸` : big && !drill && !b.hidden ? `▾ ${b.all}` : b.all}</text>
+                <text x={b.x + 9} y={b.y + 20} fontSize="11.5" fill={b.hidden && !b.rows.length && failed && failed.startsWith(b.key + ":") ? "#c1113a" : text} style={{ fontFamily: MONO, fontWeight: 700 }}>{b.hidden && !b.rows.length && failed && failed.startsWith(b.key + ":") ? "✖ " : ""}{b.table.length > 22 ? b.table.slice(0, 21) + "…" : b.table}<title>{`${b.table} · ${b.all} columns${big ? (drill === b.key ? " · click to go back" : " · click to drill in") : ""}`}</title></text>
+                <text x={b.x + b.w - (big ? 26 : 8)} y={b.y + 20} fontSize="9.5" textAnchor="end" fill={sub} style={{ fontFamily: MONO }}>{b.hidden && !b.rows.length ? `${b.all} cols ▸` : big && !drill && !b.hidden ? `▾ ${b.all}` : b.all}</text>
               </g>
               {big && <g onClick={() => (drill === b.key ? setDrill(null) : drillTo(b.key))} style={{ cursor: "pointer" }} data-drill-table={b.key}>
                 <rect x={b.x + b.w - 22} y={b.y + 3} width={21} height={HEAD - 3} fill="transparent" />
@@ -362,7 +363,7 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
                 <g onClick={() => toggleTable(b.key)} style={{ cursor: "pointer" }} data-fold={b.key}>
                   <rect x={b.x + 1} y={y} width={b.w - 2} height={ROW} fill="transparent" />
                   <line x1={b.x + 1} x2={b.x + b.w - 1} y1={y} y2={y} stroke={border} />
-                  <text x={b.x + 10} y={y + 14} fontSize="10" fill={t.accent || "#0f4775"} style={{ fontFamily: MONO }}>+{b.hidden} column{b.hidden === 1 ? "" : "s"}{b.rows.length ? " more" : ""} ▸</text>
+                  <text x={b.x + 10} y={y + 15} fontSize="10.5" fill={t.accent || "#0f4775"} style={{ fontFamily: MONO, fontWeight: 600 }}>+{b.hidden} column{b.hidden === 1 ? "" : "s"}{b.rows.length ? " more" : ""} ▸</text>
                 </g>); })()}
               {b.rows.map((n, i) => {
                 const y = b.y + HEAD + i * ROW, isF = n.id === failed, isP = n.id === focus, on = onPath(n.id);
@@ -370,8 +371,8 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
                   <g key={n.id} onClick={() => setPick(n.id === pick ? null : n.id)} style={{ cursor: "pointer" }} data-col={n.id}>
                     <rect x={b.x + 1} y={y} width={b.w - 2} height={ROW} fill={isF ? "#fae0e2" : isP ? "#cae3ee" : on && tr ? `${STAGE_C[b.stage]}12` : "transparent"} stroke={isF ? "#c1113a" : "transparent"} strokeWidth={isF ? 1.4 : 0} />
                     <line x1={b.x + 1} x2={b.x + b.w - 1} y1={y} y2={y} stroke={border} />
-                    <text x={b.x + 10} y={y + 14} fontSize="10.5" fill={isF ? "#c1113a" : on ? text : muted} style={{ fontFamily: MONO, fontWeight: isF || isP ? 700 : 400 }}>{isF ? "✖ " : ""}{n.column.length > 19 ? n.column.slice(0, 18) + "…" : n.column}<title>{`${n.table}.${n.column}${n.type ? ` · ${n.type}${n.length ? `(${n.length})` : ""}` : ""}`}</title></text>
-                    {n.type && <text x={b.x + b.w - 8} y={y + 14} fontSize="8.5" textAnchor="end" fill={muted} style={{ fontFamily: MONO }}>{n.type}{n.length ? `(${n.length})` : ""}</text>}
+                    <text x={b.x + 10} y={y + 15} fontSize="11.5" fill={isF ? "#c1113a" : on || !tr ? text : sub} style={{ fontFamily: MONO, fontWeight: isF || isP || (on && tr) ? 700 : 500 }}>{isF ? "✖ " : ""}{n.column.length > 19 ? n.column.slice(0, 18) + "…" : n.column}<title>{`${n.table}.${n.column}${n.type ? ` · ${n.type}${n.length ? `(${n.length})` : ""}` : ""}`}</title></text>
+                    {n.type && <text x={b.x + b.w - 8} y={y + 15} fontSize="9" textAnchor="end" fill={sub} style={{ fontFamily: MONO }}>{n.type}{n.length ? `(${n.length})` : ""}</text>}
                   </g>);
               })}
             </g>))}
