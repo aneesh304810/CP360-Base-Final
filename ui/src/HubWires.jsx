@@ -83,6 +83,35 @@ export function defaultShown(graph, focus) {
   return keep;
 }
 
+/** The lineage of one table: every column upstream or downstream of any of its columns, and the wires among them.
+ * Picking ACCOUNTS gives the file, its RAW and staging tables, the intermediate models it feeds and the marts they land in,
+ * and nothing else. */
+export function chainOf(graph, key) {
+  const byId = Object.fromEntries(graph.nodes.map((n) => [n.id, n]));
+  const own = graph.nodes.filter((n) => `${n.stage}:${n.table}` === key).map((n) => n.id);
+  const up = new Set(own), down = new Set(own);
+  let grew = true;
+  while (grew) { grew = false; graph.edges.forEach((e) => { if (!byId[e.from] || !byId[e.to]) return; if (up.has(e.to) && !up.has(e.from)) { up.add(e.from); grew = true; } if (down.has(e.from) && !down.has(e.to)) { down.add(e.to); grew = true; } }); }
+  const ids = new Set([...up, ...down]);
+  return { ...graph, nodes: graph.nodes.filter((n) => ids.has(n.id)), edges: graph.edges.filter((e) => ids.has(e.from) && ids.has(e.to)) };
+}
+
+/** The main tables to pick from on a big graph: the source tables (the files) and the targets (the marts), each with
+ * what its chain holds and whether anything in it is wrong. */
+export function subjects(graph, focus) {
+  const keys = [...new Set(graph.nodes.map((n) => `${n.stage}:${n.table}`))];
+  const stageOf = (k) => k.split(":")[0];
+  const srcs = keys.filter((k) => stageOf(k) === "SRC"), tgts = keys.filter((k) => stageOf(k) === "DWH"), mids = keys.filter((k) => stageOf(k) !== "SRC" && stageOf(k) !== "DWH");
+  const one = (k, role) => {
+    const c = chainOf(graph, k);
+    const tables = new Set(c.nodes.map((n) => `${n.stage}:${n.table}`));
+    const bad = c.nodes.filter((n) => n.bad || n.drift || (n.test && n.test.status && n.test.status !== "pass") || (n.file && n.file.status && n.file.status !== "ARCHIVED") || (n.status && n.status !== "mapped"));
+    return { key: k, role, stage: stageOf(k), table: k.split(":").slice(1).join(":"), columns: graph.nodes.filter((n) => `${n.stage}:${n.table}` === k).length,
+             tables: tables.size, chainColumns: c.nodes.length, links: c.edges.length, bad: bad.length, failed: !!(focus && c.nodes.some((n) => n.id === focus)) };
+  };
+  return { sources: srcs.map((k) => one(k, "source")), models: mids.map((k) => one(k, "model")), targets: tgts.map((k) => one(k, "target")) };
+}
+
 /** Which tables open at first sight on a big graph. The tables with something to say (a failed or held column, a file
  * problem, the traced path) always open in full: they are what the reader came for. Then, level by level, the smaller
  * tables open while the picture still fits the screen at a readable zoom. The rest stay one line each until someone
@@ -134,7 +163,7 @@ export function wiresCsv(graph) {
   return [head.join(",")].concat(graph.edges.map((e) => { const a = byId[e.from] || {}, b = byId[e.to] || {}; return [a.table, a.column, b.table, b.column, (OPS[e.kind] || OPS.direct).label, e.label, e.transform].map(esc).join(","); })).join("\n");
 }
 
-export default function HubWires({ t, graph, failed, title }) {
+export default function HubWires({ t, graph, failed, title, subjectInit }) {
   const border = t.border || "#d9dee3", sub = t.sub || "#4a5560", text = t.text || "#1a1a1a", panel = t.panel || "#fff", bg = t.bg || "#f4f6f8", muted = t.textMuted || "#7a8690";
   const [pick, setPick] = useState(failed || graph.focus || null);
   const [onlyX, setOnlyX] = useState(false);
@@ -149,17 +178,28 @@ export default function HubWires({ t, graph, failed, title }) {
   const box = useRef(null);
   const boxH = () => { const el = box.current; if (!el) return 560; const r = el.getBoundingClientRect(); return Math.max(300, r.height || 560); };
   const [drill, setDrill] = useState(null);                       // a table key: the picture narrows to it and what is wired to it
-  const G = useMemo(() => (big && drill ? drillInto(graph, drill) : graph), [graph, big, drill]);
-  const allTables = useMemo(() => new Set(graph.nodes.map((n) => `${n.stage}:${n.table}`)), [graph]);
-  const openSet = useMemo(() => (open === "all" ? allTables : open || (big ? fitOpen(graph, focus, budget) : allTables)), [open, allTables, big, graph, focus, budget]);
+  // a big graph is never shown whole by default: the reader picks a main table and sees its lineage; "everything" is a click away
+  const subj = useMemo(() => (big ? subjects(graph, focus) : { sources: [], models: [], targets: [] }), [graph, big, focus]);
+  const [sideFind, setSideFind] = useState("");
+  const [subject, setSubject] = useState(() => {
+    if (!big) return "all";
+    if (subjectInit !== undefined) return subjectInit;             // a deep link or a test says where to start
+    const hit = [...subj.sources, ...subj.targets].find((x) => x.failed);
+    return hit ? hit.key : null;                                  // the failed column's chain, else the picker
+  });
+  const base = useMemo(() => (big && subject && subject !== "all" ? chainOf(graph, subject) : graph), [graph, big, subject]);
+  const G = useMemo(() => (big && drill ? drillInto(base, drill) : base), [base, big, drill]);
+  const allTables = useMemo(() => new Set(base.nodes.map((n) => `${n.stage}:${n.table}`)), [base]);
+  const bigBase = base.nodes.length > FOLD_ABOVE;
+  const openSet = useMemo(() => (open === "all" ? allTables : open || (bigBase ? fitOpen(base, focus, budget) : allTables)), [open, allTables, bigBase, base, focus, budget]);
   const toggleTable = (key) => setOpen((o) => { const next = new Set(o === "all" ? allTables : o || openSet); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const shown = useMemo(() => {
-    if (!big || open === "all" || drill) return null;
+    if (!bigBase || open === "all" || drill) return null;
     const keep = new Set();
     const f = find.trim().toLowerCase();
-    graph.nodes.forEach((n) => { if (openSet.has(`${n.stage}:${n.table}`) || (f && `${n.table}.${n.column}`.toLowerCase().includes(f))) keep.add(n.id); });
+    base.nodes.forEach((n) => { if (openSet.has(`${n.stage}:${n.table}`) || (f && `${n.table}.${n.column}`.toLowerCase().includes(f))) keep.add(n.id); });
     return keep;
-  }, [graph, focus, big, open, openSet, find, drill]);
+  }, [base, focus, bigBase, open, openSet, find, drill]);
   const L = useMemo(() => wireLayout(G, shown ? (n) => shown.has(n.id) : undefined), [G, shown]);
   const drillTo = (key) => { setDrill(key); setFind(""); };
   const drilled = drill ? { key: drill, table: drill.split(":").slice(1).join(":"), cols: graph.nodes.filter((n) => `${n.stage}:${n.table}` === drill).length,
@@ -226,18 +266,57 @@ export default function HubWires({ t, graph, failed, title }) {
         </span>
         <span style={{ fontSize: 10, color: muted, marginLeft: big ? "auto" : 0 }}>{big ? "click a table name to open or collapse it · ⌕ drills into it · " : ""}click a column to trace it · wire colour is the operation</span>
       </div>
-      {big && <div data-drill={drill || ""} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 12px", borderBottom: `1px solid ${border}`, fontSize: 11, color: sub, background: bg }}>
-        <span role="link" tabIndex={0} onClick={() => setDrill(null)} style={{ color: drill ? (t.accent || "#0f4775") : text, cursor: drill ? "pointer" : "default", fontWeight: drill ? 600 : 700 }}>All {wireLayout(graph).boxes.length} tables</span>
+      <div style={{ display: "flex", alignItems: "stretch", ...(full ? { flex: 1, minHeight: 0 } : {}) }}>
+      {big && <aside data-wires-sidebar style={{ width: 232, flex: "0 0 232px", borderRight: `1px solid ${border}`, background: panel, display: "flex", flexDirection: "column", ...(full ? { minHeight: 0 } : { maxHeight: 560 + 36 }) }}>
+        <div style={{ padding: "8px 10px 6px", borderBottom: `1px solid ${border}` }}>
+          <div style={{ ...eyebrow, marginBottom: 5 }}>Tables · pick one</div>
+          <input value={sideFind} onChange={(e) => setSideFind(e.target.value)} placeholder="filter tables…" aria-label="filter tables" style={{ font: "inherit", fontSize: 10.5, padding: "3px 8px", border: `1px solid ${border}`, borderRadius: 3, width: "100%", boxSizing: "border-box", background: panel, color: text }} />
+        </div>
+        <div style={{ overflow: "auto", flex: 1, minHeight: 0, padding: "4px 0" }}>
+          {[["Source files", subj.sources], ["Models", subj.models], ["Targets", subj.targets]].map(([h, list]) => {
+            const f = sideFind.trim().toLowerCase();
+            const rows = f ? list.filter((x) => x.table.toLowerCase().includes(f)) : list;
+            if (!rows.length) return null;
+            return (
+              <div key={h}>
+                <div style={{ ...eyebrow, padding: "6px 10px 3px", fontSize: 9 }}>{h} <span style={{ fontWeight: 400, letterSpacing: 0 }}>{rows.length}</span></div>
+                {rows.map((x) => {
+                  const on = subject === x.key;
+                  return (
+                    <div key={x.key} role="button" tabIndex={0} data-subject={x.key} data-subject-failed={x.failed ? "1" : undefined} aria-pressed={on}
+                      onClick={() => { setSubject(x.key); setDrill(null); setOpen(null); setFind(""); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { setSubject(x.key); setDrill(null); setOpen(null); } }}
+                      title={`${x.table}: ${x.columns} columns · its lineage spans ${x.tables} tables, ${x.chainColumns} columns, ${x.links} links${x.bad ? ` · ${x.bad} column${x.bad === 1 ? "" : "s"} with something wrong` : ""}`}
+                      style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 10px 4px 8px", cursor: "pointer", borderLeft: `3px solid ${on ? STAGE_C[x.stage] : "transparent"}`, background: on ? `${STAGE_C[x.stage]}14` : "transparent" }}>
+                      <span style={{ width: 7, height: 7, borderRadius: 2, background: STAGE_C[x.stage], flex: "0 0 7px" }} />
+                      <span style={{ fontFamily: MONO, fontSize: 10.5, color: x.failed ? "#c1113a" : text, fontWeight: on || x.failed ? 700 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{x.failed ? "✖ " : ""}{x.table}</span>
+                      {x.bad && !x.failed ? <span style={{ fontSize: 9, fontWeight: 700, color: "#e67e22" }}>●{x.bad}</span> : null}
+                      <span style={{ fontFamily: MONO, fontSize: 9, color: muted }}>{x.columns}</span>
+                    </div>);
+                })}
+              </div>);
+          })}
+        </div>
+        <div role="button" tabIndex={0} data-subject="all" aria-pressed={subject === "all"} onClick={() => { setSubject("all"); setDrill(null); setOpen(null); }}
+          style={{ padding: "7px 10px", borderTop: `1px solid ${border}`, fontSize: 11, cursor: "pointer", color: subject === "all" ? "#fff" : (t.accent || "#0f4775"), background: subject === "all" ? text : panel, fontWeight: 700 }}>
+          Everything · {wireLayout(graph).boxes.length} tables at once
+        </div>
+      </aside>}
+      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      {big && subject && <div data-drill={drill || ""} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 12px", borderBottom: `1px solid ${border}`, fontSize: 11, color: sub, background: bg }}>
+        <span role="link" tabIndex={0} onClick={() => setDrill(null)} style={{ color: drill ? (t.accent || "#0f4775") : text, cursor: drill ? "pointer" : "default", fontWeight: drill ? 600 : 700 }}>{subject === "all" ? `All ${wireLayout(graph).boxes.length} tables` : `${subject.split(":").slice(1).join(":")}: ${new Set(base.nodes.map((n) => `${n.stage}:${n.table}`)).size} tables, ${base.nodes.length} columns`}</span>
         {drilled && <>
           <span style={{ color: muted }}>›</span>
           <span style={{ fontFamily: MONO, fontWeight: 700, color: text }}>{drilled.table}</span>
           <span>{drilled.cols} columns · fed by {drilled.feeding} table{drilled.feeding === 1 ? "" : "s"} · feeds {drilled.fed}</span>
           <button type="button" onClick={() => setDrill(null)} style={{ ...ghost, marginLeft: "auto" }}>← back to all tables</button>
         </>}
-        {!drilled && <span style={{ color: muted }}>table level: the tables with something to say are open, the rest are one line each; click a name to expand or collapse it</span>}
+        {!drilled && <span style={{ color: muted }}>{subject === "all" ? "table level: the tables with something to say are open, the rest are one line each; click a name to expand or collapse it" : "from the file to where it lands, and nothing else; pick another table on the left, or everything"}</span>}
       </div>}
 
-      <div ref={box} data-wires-canvas={big ? "folded" : "open"} style={{ background: bg, padding: 8, overflow: "auto", ...(full ? { flex: 1, minHeight: 0 } : { height: big ? 560 : undefined, maxHeight: 560 }) }}>
+      {big && !subject && <div data-wires-pick style={{ background: bg, padding: "18px 16px", flex: full ? 1 : undefined, minHeight: 200, fontSize: 12.5, color: sub }}>
+        <b style={{ color: text }}>Pick a table on the left to see its lineage.</b> A source file shows its RAW and staging tables, the models it feeds and the marts they land in. A model or a target shows everything that feeds it and everything it feeds. "Everything" draws all {wireLayout(graph).boxes.length} tables at once.
+      </div>}
+      {!(big && !subject) && <div ref={box} data-wires-canvas={bigBase ? "folded" : "open"} style={{ background: bg, padding: 8, overflow: "auto", ...(full ? { flex: 1, minHeight: 0 } : { height: big ? 560 : undefined, maxHeight: 560 }) }}>
         <svg viewBox={`0 0 ${L.W} ${L.H}`} width={Math.round(L.W * zoom)} height={Math.round(L.H * zoom)} style={{ display: "block" }} role="img" aria-label="column wires from source to target">
           {bundles.map((m, i) => {
             const a = m.a, b = m.b, n = m.items.length;
@@ -301,7 +380,8 @@ export default function HubWires({ t, graph, failed, title }) {
           {Object.entries(OPS).filter(([k]) => k !== "bridged").map(([k, v]) => <span key={k}><span style={{ display: "inline-block", width: 18, height: 3, background: v.c, verticalAlign: "middle", marginRight: 5, borderRadius: 2 }} />{v.label}</span>)}
           <span style={{ marginLeft: "auto" }}>a dot on a wire is an operation between source and target</span>
         </div>
-      </div>
+      </div>}
+      </div></div>
 
       {/* the mapping of the picked column, hop by hop */}
       <div data-hops={hops.length} style={{ borderTop: `1px solid ${border}`, padding: "10px 12px", ...(full ? { maxHeight: 180, overflow: "auto" } : {}) }}>

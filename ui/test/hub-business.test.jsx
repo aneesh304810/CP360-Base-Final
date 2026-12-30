@@ -20,7 +20,7 @@ import { DOCS_SLIDES, LOADER_STEPS, LOADER_EXITS, REGISTRY_RULES, DBT_LAYERS, ON
 import { PLAYS, MOOD } from "../src/hubErrorPlays.js";
 import { ROLE, USES, GOVERNS, SOLVES, WITHOUT, I360, PIPELINE, STEP_DETAIL, DAG_DETAIL, POSITIONS_LINEAGE, SCENARIOS, businessMarkdown } from "../src/hubBusiness.js";
 import * as P from "../src/hubPipelines.js";
-import HubWires, { wireLayout, tracePath, hopsFor, wiresCsv, defaultShown, drillInto, fitOpen, FOLD_ABOVE } from "../src/HubWires.jsx";
+import HubWires, { wireLayout, tracePath, hopsFor, wiresCsv, defaultShown, drillInto, fitOpen, chainOf, subjects, FOLD_ABOVE } from "../src/HubWires.jsx";
 import { bigLineage } from "./bigLineage.js";
 import { mergeLive, caseFromFinding } from "../src/integration360Api.js";
 
@@ -181,7 +181,8 @@ console.log("-- a graph the size of the deployed lineage");
   ok(folded.boxes.filter((b) => b.hidden && !b.rows.length).every((b) => b.h === 30) && folded.boxes.some((b) => b.hidden && b.rows.length && b.h === 30 + b.rows.length * 20 + 20), "a quiet table is one line; a table with shown rows ends in its fold row");
   ok(g.nodes.every((n) => folded.pos[n.id]) && folded.pos["SRC:TAXLOTS:TAXL_3"].folded === "SRC:TAXLOTS", "every column still has a place: a hidden one lands on its table's fold row");
   ok(shown.has(g.focus) && shown.has("SRC:ACCOUNTS:ACCO_2") && shown.has("STG1:raw_accounts:ACCO_2") && !shown.has("SRC:TAXLOTS:TAXL_3"), "what is shown by default: the failed column, its path, the absent file column; a quiet column stays folded");
-  const html = renderToStaticMarkup(<HubWires t={tLight} graph={g} failed={g.focus} />);
+  // a big graph is never drawn whole by default: the reader picks a main table; "everything" is the old whole picture
+  const html = renderToStaticMarkup(<HubWires t={tLight} graph={g} failed={g.focus} subjectInit="all" />);
   ok(/data-wires-canvas="folded"/.test(html) && /\d+ cols ▸/.test(html) && /open all/.test(html) && /find a column/.test(html) && /full screen/.test(html) && /stg_accounts\.acco_2 failed here/.test(html), "the big graph renders folded, with one-line quiet tables, open all, find, full screen, and the failed column named");
   // first sight: as many whole tables as fit the screen are open, the tables with something to say first; the rest are one line with an expand
   const fo = fitOpen(g, g.focus, 560), fl = wireLayout(g, (n) => fo.has(`${n.stage}:${n.table}`) || defaultShown(g, g.focus).has(n.id));
@@ -192,6 +193,24 @@ console.log("-- a graph the size of the deployed lineage");
   ok(fitOpen(g, g.focus, 5000).size === 43 && fitOpen(g, g.focus, 100).size === 7, "a taller screen opens every table; a tiny one opens only the seven with something to say");
   ok((html.match(/<path /g) || []).length < g.edges.length / 2, `wires between folded tables bundle into one: ${(html.match(/<path /g) || []).length} paths for ${g.edges.length} links`);
   ok(/data-drill=""/.test(html) && /All 43 tables/.test(html), "table level first: the breadcrumb says all tables");
+  // the subjects: the source files and the targets, each with its chain; the failed column's chain is marked
+  const sj = subjects(g, g.focus);
+  ok(sj.sources.length === 12 && sj.models.length === 28 && sj.targets.length === 3 && sj.sources.find((x) => x.key === "SRC:ACCOUNTS").failed && sj.sources.filter((x) => x.failed).length === 1 && sj.targets.filter((x) => x.failed).length === 2,
+     `twelve source files, twenty-eight models and three targets to pick from; the failed column marks ACCOUNTS and the two marts it reaches: ${sj.sources.filter((x) => x.failed).map((x) => x.table)}, ${sj.targets.filter((x) => x.failed).map((x) => x.table)}`);
+  const ch = chainOf(g, "SRC:ACCOUNTS"), chT = new Set(ch.nodes.map((n) => `${n.stage}:${n.table}`));
+  ok(chT.has("SRC:ACCOUNTS") && chT.has("STG1:raw_accounts") && chT.has("STG2:stg_accounts") && chT.has("STG2:int_account") && !chT.has("SRC:TAXLOTS") && !chT.has("STG1:raw_taxlots") && ch.nodes.length < g.nodes.length / 4 && ch.edges.every((e) => ch.nodes.some((n) => n.id === e.from) && ch.nodes.some((n) => n.id === e.to)),
+     `the lineage of ACCOUNTS is its own chain, not the estate: ${chT.size} tables, ${ch.nodes.length} columns, ${ch.edges.length} links`);
+  const dflt = renderToStaticMarkup(<HubWires t={tLight} graph={g} failed={g.focus} />);
+  ok(/data-wires-sidebar/.test(dflt) && (dflt.match(/data-subject="/g) || []).length === 44 && /data-subject="SRC:ACCOUNTS" data-subject-failed="1" aria-pressed="true"/.test(dflt) && /data-subject="all"/.test(dflt) && /filter tables/.test(dflt) && /Source files/.test(dflt) && /Models/.test(dflt) && /Targets/.test(dflt),
+     "first sight on a failure: a sidebar listing every table in three groups with a filter, ACCOUNTS marked and chosen, and 'everything' at the foot");
+  ok(new RegExp(`ACCOUNTS: ${chT.size} tables, ${ch.nodes.length} columns`).test(dflt) && (dflt.match(/data-table="/g) || []).length === chT.size && !/data-wires-pick/.test(dflt) && /stg_accounts\.acco_2 failed here/.test(dflt) && /from the file to where it lands, and nothing else/.test(dflt),
+     `the picture is ACCOUNTS's chain only: ${(dflt.match(/data-table="/g) || []).length} tables drawn`);
+  const quiet = { ...g, focus: null };
+  const pick = renderToStaticMarkup(<HubWires t={tLight} graph={quiet} failed={null} />);
+  ok(/data-wires-pick/.test(pick) && /data-wires-sidebar/.test(pick) && /Pick a table on the left/.test(pick) && (pick.match(/aria-pressed="true"/g) || []).length === 0 && !/<svg /.test(pick) && !/data-drill=/.test(pick),
+     "with nothing failed, the tab opens on the sidebar and a prompt: nothing chosen, no picture yet");
+  const chosen = renderToStaticMarkup(<HubWires t={tLight} graph={quiet} failed={null} subjectInit="SRC:TAXLOTS" />);
+  ok(/TAXLOTS: \d+ tables, \d+ columns/.test(chosen) && /<svg /.test(chosen) && !/data-table="SRC:ACCOUNTS"/.test(chosen) && /data-table="SRC:TAXLOTS"/.test(chosen), "picking TAXLOTS draws its chain and not ACCOUNTS");
   const d = drillInto(g, "STG2:stg_accounts");
   ok(d.nodes.filter((n) => n.table === "stg_accounts").length === 26 && d.edges.every((e) => e.from.includes(":stg_accounts:") || e.to.includes(":stg_accounts:")) && new Set(d.nodes.map((n) => n.table)).size >= 3 && d.nodes.length < 120,
      `drilling into a table keeps its columns and only the columns wired to them: ${d.nodes.length} columns, ${d.edges.length} links, ${new Set(d.nodes.map((n) => n.table)).size} tables`);
