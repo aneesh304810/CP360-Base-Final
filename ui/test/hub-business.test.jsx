@@ -20,7 +20,7 @@ import { DOCS_SLIDES, LOADER_STEPS, LOADER_EXITS, REGISTRY_RULES, DBT_LAYERS, ON
 import { PLAYS, MOOD } from "../src/hubErrorPlays.js";
 import { ROLE, USES, GOVERNS, SOLVES, WITHOUT, I360, PIPELINE, STEP_DETAIL, DAG_DETAIL, POSITIONS_LINEAGE, SCENARIOS, businessMarkdown } from "../src/hubBusiness.js";
 import * as P from "../src/hubPipelines.js";
-import HubWires, { wireLayout, tracePath, hopsFor, wiresCsv, defaultShown, drillInto, FOLD_ABOVE } from "../src/HubWires.jsx";
+import HubWires, { wireLayout, tracePath, hopsFor, wiresCsv, defaultShown, drillInto, fitOpen, FOLD_ABOVE } from "../src/HubWires.jsx";
 import { bigLineage } from "./bigLineage.js";
 import { mergeLive, caseFromFinding } from "../src/integration360Api.js";
 
@@ -182,9 +182,16 @@ console.log("-- a graph the size of the deployed lineage");
   ok(g.nodes.every((n) => folded.pos[n.id]) && folded.pos["SRC:TAXLOTS:TAXL_3"].folded === "SRC:TAXLOTS", "every column still has a place: a hidden one lands on its table's fold row");
   ok(shown.has(g.focus) && shown.has("SRC:ACCOUNTS:ACCO_2") && shown.has("STG1:raw_accounts:ACCO_2") && !shown.has("SRC:TAXLOTS:TAXL_3"), "what is shown by default: the failed column, its path, the absent file column; a quiet column stays folded");
   const html = renderToStaticMarkup(<HubWires t={tLight} graph={g} failed={g.focus} />);
-  ok(/data-wires-canvas="folded"/.test(html) && /\+\d+ columns more ▸/.test(html) && /\d+ cols ▸/.test(html) && /open all/.test(html) && /find a column/.test(html) && /full screen/.test(html) && /stg_accounts\.acco_2 failed here/.test(html), "the big graph renders folded, with fold rows, one-line quiet tables, open all, find, full screen, and the failed column named");
+  ok(/data-wires-canvas="folded"/.test(html) && /\d+ cols ▸/.test(html) && /open all/.test(html) && /find a column/.test(html) && /full screen/.test(html) && /stg_accounts\.acco_2 failed here/.test(html), "the big graph renders folded, with one-line quiet tables, open all, find, full screen, and the failed column named");
+  // first sight: as many whole tables as fit the screen are open, the tables with something to say first; the rest are one line with an expand
+  const fo = fitOpen(g, g.focus, 560), fl = wireLayout(g, (n) => fo.has(`${n.stage}:${n.table}`) || defaultShown(g, g.focus).has(n.id));
+  ok(fo.has("STG2:stg_accounts") && fo.has("SRC:ACCOUNTS") && fo.has("STG1:raw_accounts") && fo.has("STG2:int_account") && fo.has("DWH:IMDS gld_positions") && fo.size >= 7 && fo.size < 43, `the failed table, the absent file's table and their whole path open; the rest wait: ${fo.size} of 43 tables open`);
+  ok(fl.H < 1200 && fl.H < full.H / 4 && fl.boxes.filter((b) => fo.has(b.key)).every((b) => !b.hidden) && fl.boxes.filter((b) => !fo.has(b.key)).every((b) => b.hidden && !b.rows.length), `an open table shows every column, a closed one is a single line, and the picture stays readable: ${Math.round(fl.H)}px against ${Math.round(full.H)}px`);
+  const opens = (html.match(/data-table-open="yes"/g) || []).length, closed = (html.match(/data-table-open="no"/g) || []).length;
+  ok(opens === fo.size && closed === 43 - fo.size && /▾ 26/.test(html) && (html.match(/data-drill-table=/g) || []).length === 43 && /click a table name to open or collapse it/.test(html), `each table header says open or collapsed and carries a drill glyph: ${opens} open, ${closed} collapsed`);
+  ok(fitOpen(g, g.focus, 5000).size === 43 && fitOpen(g, g.focus, 100).size === 7, "a taller screen opens every table; a tiny one opens only the seven with something to say");
   ok((html.match(/<path /g) || []).length < g.edges.length / 2, `wires between folded tables bundle into one: ${(html.match(/<path /g) || []).length} paths for ${g.edges.length} links`);
-  ok(/data-drill=""/.test(html) && /All 43 tables/.test(html) && /click a table to drill into it/.test(html), "table level first: the breadcrumb says all tables");
+  ok(/data-drill=""/.test(html) && /All 43 tables/.test(html), "table level first: the breadcrumb says all tables");
   const d = drillInto(g, "STG2:stg_accounts");
   ok(d.nodes.filter((n) => n.table === "stg_accounts").length === 26 && d.edges.every((e) => e.from.includes(":stg_accounts:") || e.to.includes(":stg_accounts:")) && new Set(d.nodes.map((n) => n.table)).size >= 3 && d.nodes.length < 120,
      `drilling into a table keeps its columns and only the columns wired to them: ${d.nodes.length} columns, ${d.edges.length} links, ${new Set(d.nodes.map((n) => n.table)).size} tables`);

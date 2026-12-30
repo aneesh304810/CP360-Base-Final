@@ -83,6 +83,30 @@ export function defaultShown(graph, focus) {
   return keep;
 }
 
+/** Which tables open at first sight on a big graph. The tables with something to say (a failed or held column, a file
+ * problem, the traced path) always open in full: they are what the reader came for. Then, level by level, the smaller
+ * tables open while the picture still fits the screen at a readable zoom. The rest stay one line each until someone
+ * opens them. `budget` is the canvas height in pixels; READABLE is the smallest zoom the picture may be fitted to. */
+export const READABLE = 0.6;
+export function fitOpen(graph, focus, budget = 560) {
+  const L = wireLayout(graph);
+  const notable = defaultShown(graph, focus) || new Set();
+  const byLevel = {};
+  L.boxes.forEach((b) => { const lv = b.rows.length ? L.level[b.rows[0].id] || 0 : 0; (byLevel[lv] = byLevel[lv] || []).push(b); });
+  const open = new Set();
+  const room = Math.max(120, budget / READABLE - PAD * 2);
+  Object.values(byLevel).forEach((boxes) => {
+    const says = (b) => b.rows.some((n) => notable.has(n.id));
+    let total = boxes.reduce((a, b) => a + (says(b) ? b.h : HEAD), 0) + Math.max(0, boxes.length - 1) * GAPY;
+    boxes.filter(says).forEach((b) => open.add(b.key));
+    boxes.filter((b) => !says(b)).sort((x, y) => x.all - y.all).forEach((b) => {
+      const delta = b.h - HEAD;
+      if (total + delta <= room) { open.add(b.key); total += delta; }
+    });
+  });
+  return open;
+}
+
 /** Everything upstream and downstream of a column, and the edges along the way. */
 export function tracePath(graph, id) {
   if (!id) return null;
@@ -117,7 +141,8 @@ export default function HubWires({ t, graph, failed, title }) {
   const focus = pick || failed || graph.focus;
   const big = graph.nodes.length > FOLD_ABOVE;
   const byId = useMemo(() => Object.fromEntries(graph.nodes.map((n) => [n.id, n])), [graph]);
-  const [allOpen, setAllOpen] = useState(false);
+  const [open, setOpen] = useState(null);                         // null: as many tables as fit the screen; "all"; or a Set of table keys
+  const [budget, setBudget] = useState(560);
   const [find, setFind] = useState("");
   const [zoom, setZoom] = useState(1);
   const [full, setFull] = useState(false);
@@ -125,13 +150,16 @@ export default function HubWires({ t, graph, failed, title }) {
   const boxH = () => { const el = box.current; if (!el) return 560; const r = el.getBoundingClientRect(); return Math.max(300, r.height || 560); };
   const [drill, setDrill] = useState(null);                       // a table key: the picture narrows to it and what is wired to it
   const G = useMemo(() => (big && drill ? drillInto(graph, drill) : graph), [graph, big, drill]);
+  const allTables = useMemo(() => new Set(graph.nodes.map((n) => `${n.stage}:${n.table}`)), [graph]);
+  const openSet = useMemo(() => (open === "all" ? allTables : open || (big ? fitOpen(graph, focus, budget) : allTables)), [open, allTables, big, graph, focus, budget]);
+  const toggleTable = (key) => setOpen((o) => { const next = new Set(o === "all" ? allTables : o || openSet); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const shown = useMemo(() => {
-    if (!big || allOpen || drill) return null;
-    const keep = defaultShown(graph, focus) || new Set();
+    if (!big || open === "all" || drill) return null;
+    const keep = new Set();
     const f = find.trim().toLowerCase();
-    if (f) graph.nodes.forEach((n) => { if (`${n.table}.${n.column}`.toLowerCase().includes(f)) keep.add(n.id); });
+    graph.nodes.forEach((n) => { if (openSet.has(`${n.stage}:${n.table}`) || (f && `${n.table}.${n.column}`.toLowerCase().includes(f))) keep.add(n.id); });
     return keep;
-  }, [graph, focus, big, allOpen, find, drill]);
+  }, [graph, focus, big, open, openSet, find, drill]);
   const L = useMemo(() => wireLayout(G, shown ? (n) => shown.has(n.id) : undefined), [G, shown]);
   const drillTo = (key) => { setDrill(key); setFind(""); };
   const drilled = drill ? { key: drill, table: drill.split(":").slice(1).join(":"), cols: graph.nodes.filter((n) => `${n.stage}:${n.table}` === drill).length,
@@ -142,6 +170,7 @@ export default function HubWires({ t, graph, failed, title }) {
   // first sight: the whole picture when that keeps the text readable (zoom of a half or more), else the width, and scroll
   const fitFirst = () => { const el = box.current; if (!el) return; const r = el.getBoundingClientRect(); const all = Math.min(1, (r.width - 16) / L.W, (boxH() - 16) / L.H); setZoom(all >= 0.5 ? all : Math.max(0.25, Math.min(1, (r.width - 16) / L.W))); };
   useEffect(() => { fitFirst(); }, [L.W, L.H, full]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setBudget(boxH()); }, [full]); // eslint-disable-line react-hooks/exhaustive-deps  the screen decides how many tables open
   useEffect(() => {
     if (!full) return undefined;
     const onKey = (e) => { if (e.key === "Escape") setFull(false); };
@@ -186,7 +215,8 @@ export default function HubWires({ t, graph, failed, title }) {
         <button type="button" onClick={exportCsv} style={ghost}>⤓ export CSV</button>
         {big && <>
           <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="find a column…" aria-label="find a column" style={{ font: "inherit", fontSize: 10.5, padding: "3px 8px", border: `1px solid ${border}`, borderRadius: 3, width: 150, background: panel, color: text }} />
-          {!drill && <button type="button" onClick={() => { setAllOpen((v) => !v); }} aria-pressed={allOpen} style={ghost}>{allOpen ? "fold tables" : "open all"}</button>}
+          {!drill && <button type="button" onClick={() => setOpen((o) => (o === "all" ? null : "all"))} aria-pressed={open === "all"} style={ghost}>{open === "all" ? "fit to screen" : "open all"}</button>}
+          {!drill && open && open !== "all" && <button type="button" onClick={() => setOpen(null)} style={ghost} title="back to the tables that fit the screen">reset</button>}
         </>}
         <span style={{ display: "inline-flex", gap: 2, marginLeft: big ? 0 : "auto" }}>
           <button type="button" onClick={() => setZoom((z) => Math.max(0.25, z / 1.2))} style={ghost} aria-label="zoom out">−</button>
@@ -194,7 +224,7 @@ export default function HubWires({ t, graph, failed, title }) {
           <button type="button" onClick={() => setZoom((z) => Math.min(2, z * 1.2))} style={ghost} aria-label="zoom in">+</button>
           <button type="button" onClick={() => setFull((v) => !v)} aria-pressed={full} style={{ ...ghost, marginLeft: 4 }}>{full ? "exit full screen" : "full screen"}</button>
         </span>
-        <span style={{ fontSize: 10, color: muted, marginLeft: big ? "auto" : 0 }}>{big ? "click a table to drill into it · " : ""}click a column to trace it · wire colour is the operation</span>
+        <span style={{ fontSize: 10, color: muted, marginLeft: big ? "auto" : 0 }}>{big ? "click a table name to open or collapse it · ⌕ drills into it · " : ""}click a column to trace it · wire colour is the operation</span>
       </div>
       {big && <div data-drill={drill || ""} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 12px", borderBottom: `1px solid ${border}`, fontSize: 11, color: sub, background: bg }}>
         <span role="link" tabIndex={0} onClick={() => setDrill(null)} style={{ color: drill ? (t.accent || "#0f4775") : text, cursor: drill ? "pointer" : "default", fontWeight: drill ? 600 : 700 }}>All {wireLayout(graph).boxes.length} tables</span>
@@ -204,7 +234,7 @@ export default function HubWires({ t, graph, failed, title }) {
           <span>{drilled.cols} columns · fed by {drilled.feeding} table{drilled.feeding === 1 ? "" : "s"} · feeds {drilled.fed}</span>
           <button type="button" onClick={() => setDrill(null)} style={{ ...ghost, marginLeft: "auto" }}>← back to all tables</button>
         </>}
-        {!drilled && <span style={{ color: muted }}>table level: a line per table, the wires bundled with their counts; the columns with something to say are open</span>}
+        {!drilled && <span style={{ color: muted }}>table level: the tables with something to say are open, the rest are one line each; click a name to expand or collapse it</span>}
       </div>}
 
       <div ref={box} data-wires-canvas={big ? "folded" : "open"} style={{ background: bg, padding: 8, overflow: "auto", ...(full ? { flex: 1, minHeight: 0 } : { height: big ? 560 : undefined, maxHeight: 560 }) }}>
@@ -240,13 +270,17 @@ export default function HubWires({ t, graph, failed, title }) {
             <g key={b.key} opacity={!tr || b.rows.some((n) => onPath(n.id)) ? 1 : 0.55} data-table={b.key} data-folded={b.hidden ? b.hidden : undefined}>
               <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="5" fill={panel} stroke={border} />
               <rect x={b.x} y={b.y} width={b.w} height="3" rx="1.5" fill={STAGE_C[b.stage]} />
-              <g onClick={() => big && (drill === b.key ? setDrill(null) : drillTo(b.key))} style={{ cursor: big ? "pointer" : "default" }}>
-                <rect x={b.x} y={b.y + 3} width={b.w} height={HEAD - 3} fill="transparent" />
-                <text x={b.x + 9} y={b.y + 20} fontSize="10.5" fill={drill === b.key ? text : sub} style={{ fontFamily: MONO, fontWeight: drill === b.key ? 700 : 400 }}>{b.table.length > 22 ? b.table.slice(0, 21) + "…" : b.table}<title>{`${b.table} · ${b.all} columns${big ? (drill === b.key ? " · click to go back" : " · click to drill in") : ""}`}</title></text>
-                <text x={b.x + b.w - 8} y={b.y + 20} fontSize="9" textAnchor="end" fill={muted} style={{ fontFamily: MONO }}>{b.hidden && !b.rows.length ? `${b.all} cols ▸` : b.all}</text>
+              <g onClick={() => big && !drill && toggleTable(b.key)} style={{ cursor: big && !drill ? "pointer" : "default" }} data-table-open={big && !drill ? (openSet.has(b.key) ? "yes" : "no") : undefined}>
+                <rect x={b.x} y={b.y + 3} width={b.w - (big ? 22 : 0)} height={HEAD - 3} fill="transparent" />
+                <text x={b.x + 9} y={b.y + 20} fontSize="10.5" fill={b.hidden && !b.rows.length && failed && failed.startsWith(b.key + ":") ? "#c1113a" : drill === b.key ? text : sub} style={{ fontFamily: MONO, fontWeight: drill === b.key || (b.hidden && !b.rows.length && failed && failed.startsWith(b.key + ":")) ? 700 : 400 }}>{b.hidden && !b.rows.length && failed && failed.startsWith(b.key + ":") ? "✖ " : ""}{b.table.length > 22 ? b.table.slice(0, 21) + "…" : b.table}<title>{`${b.table} · ${b.all} columns${big ? (drill === b.key ? " · click to go back" : " · click to drill in") : ""}`}</title></text>
+                <text x={b.x + b.w - (big ? 26 : 8)} y={b.y + 20} fontSize="9" textAnchor="end" fill={muted} style={{ fontFamily: MONO }}>{b.hidden && !b.rows.length ? `${b.all} cols ▸` : big && !drill && !b.hidden ? `▾ ${b.all}` : b.all}</text>
               </g>
+              {big && <g onClick={() => (drill === b.key ? setDrill(null) : drillTo(b.key))} style={{ cursor: "pointer" }} data-drill-table={b.key}>
+                <rect x={b.x + b.w - 22} y={b.y + 3} width={21} height={HEAD - 3} fill="transparent" />
+                <text x={b.x + b.w - 11} y={b.y + 20} fontSize="11" textAnchor="middle" fill={drill === b.key ? text : (t.accent || "#0f4775")} style={{ fontFamily: MONO }}>{drill === b.key ? "↩" : "⌕"}<title>{drill === b.key ? "back to all tables" : `drill into ${b.table}: its columns and what is wired to them`}</title></text>
+              </g>}
               {b.hidden > 0 && b.rows.length > 0 && (() => { const y = b.y + HEAD + b.rows.length * ROW; return (
-                <g onClick={() => drillTo(b.key)} style={{ cursor: "pointer" }} data-fold={b.key}>
+                <g onClick={() => toggleTable(b.key)} style={{ cursor: "pointer" }} data-fold={b.key}>
                   <rect x={b.x + 1} y={y} width={b.w - 2} height={ROW} fill="transparent" />
                   <line x1={b.x + 1} x2={b.x + b.w - 1} y1={y} y2={y} stroke={border} />
                   <text x={b.x + 10} y={y + 14} fontSize="10" fill={t.accent || "#0f4775"} style={{ fontFamily: MONO }}>+{b.hidden} column{b.hidden === 1 ? "" : "s"}{b.rows.length ? " more" : ""} ▸</text>
