@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import fs from "node:fs";
 import path from "node:path";
 import Integration360Console from "../src/Integration360Console.jsx";
-import { versionsOf, changeFeed } from "../src/Integration360TimeTravel.jsx";
+import Integration360TimeTravel, { versionsOf, changeFeed } from "../src/Integration360TimeTravel.jsx";
 import { businessDates, syntheticHistory, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur } from "../src/integration360History.js";
 import { PIPELINES } from "../src/hubPipelines.js";
 import { withLiveDags, mergeLive } from "../src/integration360Api.js";
@@ -421,4 +421,13 @@ console.log("-- channels in development stay demo; the attention list follows th
   ok(html.includes("data-stage-legend"), "the duration chart carries the stage legend");
   const run = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-pos", d: "2026-11-27" }, history: staged }} />);
   ok(run.includes("data-run-stages") && run.includes('data-run-stage="transformation"') && run.includes("process_file[3]") && run.includes("dbt_intermediate"), "the run page lists the time taken per stage with the longest tasks");
+}
+
+
+// the pipeline Time travel tab, while the service has not answered: the wait is shown, not hidden, and the error state offers a retry
+{
+  const loading = renderToStaticMarkup(<Integration360TimeTravel t={t} p={{ id: "file-pos", dag_id: "bbh_file_ingestion", name: "x" }} date="2026-12-30" timeline={null} onRetry={() => {}} />);
+  ok(/data-time-travel="loading"/.test(loading) && /data-waited="0"/.test(loading) && /Reading every moment/.test(loading) && !/Still waiting/.test(loading), "the loading state starts quiet with a wait counter");
+  const failed = renderToStaticMarkup(<Integration360TimeTravel t={t} p={{ id: "file-pos", dag_id: "bbh_file_ingestion", name: "x" }} date="2026-12-30" timeline={{ error: "the service did not answer within 90 s: it is waiting on a source" }} onRetry={() => {}} />);
+  ok(/data-time-travel="error"/.test(failed) && /within 90 s/.test(failed) && /try again/.test(failed), "a service that never answered is said so, with a retry");
 }

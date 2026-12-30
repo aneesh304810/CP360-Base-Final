@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
 /**
  * Time travel on one pipeline and business date, from Integration 360's /timeline: every moment the date was seen (a verdict
@@ -54,11 +54,28 @@ export function changeFeed(events, fromV, toV) {
   return out;
 }
 
-export default function Integration360TimeTravel({ t = {}, p, date, timeline, asOf, onAsOf, compare, onCompare }) {
+const LONG_S = 8;   // after this many seconds of waiting the screen says what it is probably waiting on
+
+export default function Integration360TimeTravel({ t = {}, p, date, timeline, asOf, onAsOf, compare, onCompare, onRetry }) {
   const th = { text: t.text || NAVY, sub: t.sub || "#5c7c94", panel: t.panel || "#fff", border: t.border || "#d9dee3" };
   const [open, setOpen] = useState(null);
-  if (!timeline) return <div data-time-travel="loading" style={{ marginTop: 10, color: th.sub, fontSize: 12 }}>Reading every moment the date was seen…</div>;
-  if (timeline.error) return <div data-time-travel="error" style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${RED}`, borderRadius: 10, padding: "10px 14px", fontSize: 12.5 }}><b style={{ color: RED }}>The timeline could not be read.</b> <span style={{ color: th.sub }}>{timeline.error}</span></div>;
+  // how long the screen has waited for the service: a long wait is told, not hidden behind a spinner
+  const [waited, setWaited] = useState(0);
+  useEffect(() => {
+    if (timeline) return undefined;
+    setWaited(0);
+    const id = setInterval(() => setWaited((w) => w + 1), 1000);
+    return () => clearInterval(id);
+  }, [timeline, date]);
+  const retryBtn = onRetry ? <button type="button" onClick={onRetry} style={{ font: "inherit", fontSize: 11.5, padding: "3px 10px", border: `1px solid ${th.border}`, borderRadius: 6, background: th.panel, color: th.text, cursor: "pointer", marginLeft: 8 }}>try again</button> : null;
+  if (!timeline) return (
+    <div data-time-travel="loading" data-waited={waited} style={{ marginTop: 10, color: th.sub, fontSize: 12 }}>
+      Reading every moment the date was seen…{waited >= 3 ? ` ${waited} s` : ""}
+      {waited >= LONG_S && <div style={{ marginTop: 6, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${AMBER}`, borderRadius: 8, padding: "6px 12px", color: th.text }}>
+        Still waiting. The service is reading the date's events from the hub and the store, and the planned schedule from the Airflow metadata database. A wait this long usually means one of those connections is not answering, most often the Airflow database from a laptop outside the cluster. The service log prints <span style={{ fontFamily: MONO }}>timeline slow</span> with the part that took the time.{retryBtn}
+      </div>}
+    </div>);
+  if (timeline.error) return <div data-time-travel="error" style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${RED}`, borderRadius: 10, padding: "10px 14px", fontSize: 12.5 }}><b style={{ color: RED }}>The timeline could not be read.</b> <span style={{ color: th.sub }}>{timeline.error}</span>{retryBtn}</div>;
   const events = timeline.events || [], moments = timeline.moments || [];
   if (!events.length) return <div data-time-travel="empty" style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, color: th.sub }}>Integration 360 has not seen this date yet. The first collection records what it finds; every later observation that changes something adds a moment here.</div>;
   // standing at a moment means everything recorded up to and including that timestamp: the last index at or before it

@@ -54,7 +54,7 @@ export const integration360Api = {
   datapointVersions: (dataset, key, business_date) => _callD(`/integration360/datapoint/versions?dataset=${encodeURIComponent(dataset)}&business_date=${business_date}${_terms(key)}`),
   timelinesRange: (to, days = 5) => _call(`/integration360/timelines/range?to=${to}&days=${days}`),
   calendar: (from, to) => _call(`/integration360/calendar?from=${from}&to=${to}`),
-  timeline: (dag, business_date, q = {}) => _call(`/integration360/timeline/${encodeURIComponent(dag)}?date=${business_date}${q.as_of ? `&as_of=${encodeURIComponent(q.as_of)}` : ""}${q.compare ? `&compare=${encodeURIComponent(q.compare)}` : ""}`),
+  timeline: (dag, business_date, q = {}, opts = {}) => _call(`/integration360/timeline/${encodeURIComponent(dag)}?date=${business_date}${q.as_of ? `&as_of=${encodeURIComponent(q.as_of)}` : ""}${q.compare ? `&compare=${encodeURIComponent(q.compare)}` : ""}`, opts),
   rules: (business_date, dag) => _call(`/integration360/rules?date=${business_date}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}`),
   recon: (business_date, dag) => _call(`/integration360/recon?date=${business_date}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}`),
   collection: (limit = 10) => _call(`/integration360/collection?limit=${limit}`),

@@ -420,15 +420,26 @@ function useLiveDag(p, date, dagInit, want) {
 }
 
 /** Time travel on a pipeline and date: the timeline from Integration 360, re-read when the moment or the comparison changes. */
+const TIMELINE_WAIT_MS = 90000;
 function useTimeline(p, date, asOf, compare, timelineInit, want) {
   const key = `${p.dag_id}:${date}:${asOf || ""}:${compare || ""}`;
   const [tl, setTl] = useState(timelineInit ? timelineInit[`${p.dag_id}:${date}`] || null : null);
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     if (!want || !p.dag_id || !date || timelineInit) return;
     setTl(null);
-    integration360Api.timeline(p.id, date, { as_of: asOf, compare })   // by pipeline id: eleven file pipelines share one ingestion DAG, and the service resolves either.then(setTl).catch((e) => setTl({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
-  }, [want, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return tl;
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = setTimeout(() => ctl && ctl.abort(), TIMELINE_WAIT_MS);
+    // by pipeline id: eleven file pipelines share one ingestion DAG, and the service resolves either
+    integration360Api.timeline(p.id, date, { as_of: asOf, compare }, ctl ? { signal: ctl.signal } : {})
+      .then(setTl)
+      .catch((e) => setTl({ error: e && e.name === "AbortError"
+        ? `the service did not answer within ${TIMELINE_WAIT_MS / 1000} s: it is waiting on a source, usually the Airflow metadata database; check the service log for "timeline slow"`
+        : String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }))
+      .finally(() => clearTimeout(timer));
+    return () => { clearTimeout(timer); if (ctl) ctl.abort(); };
+  }, [want, key, tries]); // eslint-disable-line react-hooks/exhaustive-deps
+  return [tl, () => setTries((n) => n + 1)];
 }
 
 function useModels(p, tab, date, modelsInit, modelInit, name) {
@@ -449,7 +460,7 @@ function useModels(p, tab, date, modelsInit, modelInit, name) {
 function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit, dagInit, filesInit, timelineInit, modelsInit, modelInit, q }) {
   const view = useMemo(() => pipelineView(p), [p]);
   const ttDate = (q && q.td && allDates.includes(q.td)) ? q.td : allDates[allDates.length - 1];
-  const timelineData = useTimeline(p, ttDate, q && q.as_of, q && q.cmp, timelineInit, tab === "time");
+  const [timelineData, retryTimeline] = useTimeline(p, ttDate, q && q.as_of, q && q.cmp, timelineInit, tab === "time");
   const dag = useLiveDag(p, null, dagInit, tab === "about");
   const filesDate = allDates[allDates.length - 1];
   const files = useFiles(p, filesDate, filesInit, tab === "files" && p.channel === "file");
@@ -513,7 +524,7 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
               {allDates.slice().reverse().map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
           </div>
-          <Integration360TimeTravel t={th} p={p} date={ttDate} timeline={timelineData} asOf={q && q.as_of} onAsOf={(m) => go({ as_of: m })} compare={q && q.cmp} onCompare={(m) => go({ cmp: m })} />
+          <Integration360TimeTravel t={th} p={p} date={ttDate} timeline={timelineData} onRetry={retryTimeline} asOf={q && q.as_of} onAsOf={(m) => go({ as_of: m })} compare={q && q.cmp} onCompare={(m) => go({ cmp: m })} />
         </div>)}
       {tab === "history" && (
         <div data-history style={{ background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden", marginTop: 10 }}>
