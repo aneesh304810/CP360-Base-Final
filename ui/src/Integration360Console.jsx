@@ -6,6 +6,8 @@ import HubWires from "./HubWires.jsx";
 import { FlowStrip, DagStrip } from "./HubBusiness.jsx";
 import LiveDag, { derivationOf } from "./LiveDag.jsx";
 import Integration360Files from "./Integration360Files.jsx";
+import Integration360Cost from "./Integration360Cost.jsx";
+import Integration360Evidence from "./Integration360Evidence.jsx";
 import Integration360Reconcile from "./Integration360Reconcile.jsx";
 import Integration360TimeTravel from "./Integration360TimeTravel.jsx";
 import Integration360TimeTravelAll from "./Integration360TimeTravelAll.jsx";
@@ -74,7 +76,7 @@ export default function Integration360Console({ t, initial }) {
 
   if (level === "run" && p) return <RunLevel t={t} th={th} p={p} date={q.d} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} dagInit={initial?.dag || null} collection={collection} liveInit={initial?.liveRead || null} filesInit={initial?.files || null} correctionsInit={initial?.corrections || null} />;
   if (level === "pipe" && p) return <PipelineLevel t={t} th={th} p={p} tab={q.tab || "history"} hist={hist} allDates={allDates} live={live} findings={findings} setFindings={setFindings} go={go} crumbs={crumbs} lineageInit={initial?.lineage || null} dagInit={initial?.dag || null} filesInit={initial?.files || null} timelineInit={initial?.timeline || null} modelsInit={initial?.models || null} modelInit={initial?.model || null} q={q} />;
-  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} today={today} pipelines={pipelines} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} reconcileInit={initial?.reconcile} reconInit={initial?.recon} rulesInit={initial?.rules} timelinesInit={initial?.timelines} rangeInit={initial?.range} calendarInit={initial?.calendar} correctionsInit={initial?.corrections} datapointInit={initial?.datapoint} />;
+  return <Dashboard t={t} th={th} q={q} hist={hist} allDates={allDates} dates={dates} period={period} end={end} today={today} pipelines={pipelines} live={live} health={health} collection={collection} go={go} crumbs={crumbs} filesInit={initial?.filesSummary} reconcileInit={initial?.reconcile} reconInit={initial?.recon} rulesInit={initial?.rules} timelinesInit={initial?.timelines} rangeInit={initial?.range} calendarInit={initial?.calendar} correctionsInit={initial?.corrections} datapointInit={initial?.datapoint} costInit={initial?.cost} evidenceInit={initial?.evidence} />;
 }
 
 /** The warning above the dashboard while no pipeline reports: which sources the service has, which it lacks, and where to connect them. */
@@ -135,10 +137,24 @@ function remembered(key, fetcher) {
 }
 
 /* ------------------------------------------------------------------ level 1: dashboard */
-function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipelines, live, health, collection, go, crumbs, filesInit, reconcileInit, reconInit, rulesInit, timelinesInit, rangeInit, calendarInit, correctionsInit, datapointInit }) {
+function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipelines, live, health, collection, go, crumbs, filesInit, reconcileInit, reconInit, rulesInit, timelinesInit, rangeInit, calendarInit, correctionsInit, datapointInit, costInit, evidenceInit }) {
   const [text, setText] = useState(q.q || "");
   // the File ingestion view: the registry over a window, read live through the service
-  const view = q.view === "files" ? "files" : q.view === "reconcile" ? "reconcile" : q.view === "time" ? "time" : "pipelines";
+  const view = q.view === "files" ? "files" : q.view === "reconcile" ? "reconcile" : q.view === "time" ? "time" : q.view === "cost" ? "cost" : q.view === "evidence" ? "evidence" : "pipelines";
+  // the cost meter over a window, and the control evidence for the chosen date, both read through the service
+  const cdays = Number(q.cdays) || 31;
+  const [costReport, setCostReport] = useState(costInit === undefined ? null : costInit);
+  useEffect(() => {
+    if (view !== "cost" || costInit !== undefined) return;
+    setCostReport(null);
+    integration360Api.cost(cdays, end).then(setCostReport).catch((e) => setCostReport({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+  }, [view, cdays, end]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [evidence, setEvidence] = useState(evidenceInit === undefined ? null : evidenceInit);
+  useEffect(() => {
+    if (view !== "evidence" || evidenceInit !== undefined) return;
+    setEvidence(null);
+    integration360Api.evidence(end).then(setEvidence).catch((e) => setEvidence({ error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+  }, [view, end]); // eslint-disable-line react-hooks/exhaustive-deps
   // time travel across every pipeline for the chosen date
   const [timelinesAll, setTimelinesAll] = useState(timelinesInit === undefined ? null : timelinesInit);
   // the day is read once; the moment to stand at is replayed on the client from the events, so dragging or playing never refetches
@@ -222,7 +238,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
           <button type="submit" style={{ font: "inherit", fontSize: 12.5, fontWeight: 600, padding: "8px 14px", border: `1px solid ${NAVY}`, background: NAVY, color: "#fff", borderRadius: "0 8px 8px 0", cursor: "pointer" }}>Search</button>
         </form>
         <div data-view-switch style={{ display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
-          {[["pipelines", "Pipelines"], ["files", "File ingestion"], ["reconcile", "Reconcile"], ["time", "Time travel"]].map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => go({ view: v === "pipelines" ? null : v })} style={{ font: "inherit", fontSize: 12, fontWeight: view === v ? 700 : 500, padding: "6px 12px", border: 0, background: view === v ? NAVY : th.panel, color: view === v ? "#fff" : th.text, cursor: "pointer" }}>{l}</button>)}
+          {[["pipelines", "Pipelines"], ["files", "File ingestion"], ["reconcile", "Reconcile"], ["time", "Time travel"], ["cost", "Cost"], ["evidence", "Evidence"]].map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => go({ view: v === "pipelines" ? null : v })} style={{ font: "inherit", fontSize: 12, fontWeight: view === v ? 700 : 500, padding: "6px 12px", border: 0, background: view === v ? NAVY : th.panel, color: view === v ? "#fff" : th.text, cursor: "pointer" }}>{l}</button>)}
         </div>
         {view === "time" && <div data-time-mode style={{ display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>
           {[["pipelines", "Pipelines"], ["data", "Data"]].map(([mm, lab]) => <button key={mm} type="button" aria-pressed={(q.mode || "pipelines") === mm} onClick={() => go({ mode: mm === "pipelines" ? null : mm, period: mm === "data" ? null : period })} title={mm === "data" ? "what the hub held for one record, version by version" : "what each pipeline did through the night"} style={{ font: "inherit", fontSize: 12, fontWeight: (q.mode || "pipelines") === mm ? 700 : 600, padding: "7px 13px", border: 0, background: (q.mode || "pipelines") === mm ? NAVY : th.panel, color: (q.mode || "pipelines") === mm ? "#fff" : th.sub, cursor: "pointer" }}>{lab}</button>)}
@@ -240,6 +256,8 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
       {health !== undefined && <SourcesBanner th={th} health={health} reporting={k.live} />}
       <CollectionBanner th={th} collection={collection} />
       {view === "files" && <Integration360Files t={th} summary={filesSummary} days={fdays} onDays={(d) => go({ fdays: d === 31 ? null : d })} />}
+      {view === "cost" && <Integration360Cost t={th} report={costReport} days={cdays} onDays={(d) => go({ cdays: d === 31 ? null : d })} />}
+      {view === "evidence" && <Integration360Evidence t={th} evidence={evidence} mdUrl={integration360Api.evidenceUrl(end)} />}
       {view === "time" && q.mode === "data" && <Integration360DataPoint t={t || {}} date={end} datasetId={q.ds || null} keyTextIn={q.k || ""} onPick={({ ds, k }) => go({ ds, k })} onOpenNight={({ date: bd, as_of }) => go({ mode: null, period: "day", end: bd, as_of: as_of || null, ds: q.ds, k: q.k })} initial={datapointInit} />}
       {view === "time" && q.mode !== "data" && <Integration360TimeTravelAll t={t || {}} date={end} period={period} timelines={timelinesAll} range={rangeAll} hist={hist} corrections={correctionsTime} calendar={calendarAll} pipelines={pipelines} today={today instanceof Date ? today.toISOString().slice(0, 19) : String(today || "")} asOf={q.as_of} onAsOf={(m) => go({ as_of: m })} onOpen={(pid, bd) => go({ view: null, as_of: null, p: pid, tab: "time", td: bd })} onDay={(bd) => go({ period: "day", end: bd, as_of: null })} />}
       {view === "reconcile" && <Integration360Reconcile t={th} corrections={correctionsAll} hist={hist} days={rdays} date={end} recon={reconAll} rules={rulesAll} onDays={(d) => go({ rdays: d === 31 ? null : d })} onOpen={(pid, bd) => go({ view: null, rdays: null, p: pid, d: bd })} />}

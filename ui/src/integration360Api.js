@@ -46,6 +46,9 @@ export const integration360Api = {
   lineage: (dag, q = {}) => _call(`/integration360/lineage/${encodeURIComponent(dag)}${q.business_date ? `?date=${q.business_date}` : ""}`),
   corrections: (dag, business_date, days = 400) => _call(`/integration360/corrections?days=${days}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}${business_date ? `&date=${business_date}` : ""}`),
   filesSummary: (days = 31, to) => _call(`/integration360/files/summary?days=${days}${to ? `&to=${to}` : ""}`),
+  cost: (days = 31, to) => _call(`/integration360/cost?days=${days}${to ? `&to=${to}` : ""}`),
+  evidence: (date) => _call(`/integration360/evidence?date=${date}`),
+  evidenceUrl: (date) => `${API_BASE}/integration360/evidence?date=${date}&format=md`,
   exceptions: (business_date) => _call(`/integration360/exceptions?date=${business_date}`),
   timelines: (business_date, q = {}) => _call(`/integration360/timelines?date=${business_date}${q.as_of ? `&as_of=${encodeURIComponent(q.as_of)}` : ""}`),
   // data point time travel: the datasets (no values), a search by key or search columns (keys only), and one key's versions
