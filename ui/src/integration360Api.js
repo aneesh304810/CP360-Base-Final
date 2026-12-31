@@ -62,6 +62,7 @@ export const integration360Api = {
   calendar: (from, to) => _call(`/integration360/calendar?from=${from}&to=${to}`),
   timeline: (dag, business_date, q = {}, opts = {}) => _call(`/integration360/timeline/${encodeURIComponent(dag)}?date=${business_date}${q.as_of ? `&as_of=${encodeURIComponent(q.as_of)}` : ""}${q.compare ? `&compare=${encodeURIComponent(q.compare)}` : ""}`, opts),
   rules: (business_date, dag) => _call(`/integration360/rules?date=${business_date}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}`),
+  reconSummary: (from, to) => _callD(`/integration360/recon/summary?from=${from}&to=${to}`),
   recon: (business_date, dag) => _call(`/integration360/recon?date=${business_date}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}`),
   collection: (limit = 10) => _call(`/integration360/collection?limit=${limit}`),
   live: (dag, business_date) => _call(`/integration360/live/${encodeURIComponent(dag)}?date=${business_date}`),

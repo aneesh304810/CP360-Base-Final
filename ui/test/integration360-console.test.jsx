@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Integration360Console from "../src/Integration360Console.jsx";
 import Integration360TimeTravel, { versionsOf, changeFeed } from "../src/Integration360TimeTravel.jsx";
-import { businessDates, syntheticHistory, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur } from "../src/integration360History.js";
+import { businessDates, reconcilePeriod, syntheticHistory, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur } from "../src/integration360History.js";
 import { PIPELINES } from "../src/hubPipelines.js";
 import { withLiveDags, mergeLive } from "../src/integration360Api.js";
 
@@ -204,8 +204,8 @@ const rulesFix = { business_date: "2026-11-27", pipelines: [
       { column: "CASH_BALANCE_USD", rule: "cash_balance_local * fx_rate", transform: "× rate", from: ["STG_CASH_ACTIVITY.CASH_BALANCE_LOCAL", "STG_FX_RATE.FX_RATE"], test: { status: "pass", name: "not_null_cash_balance_usd", failures: 0 }, held: 0, required: false, verdict: "proven" },
       { column: "ACCOUNT_DISPLAY_NAME", rule: "copied as is", transform: "", from: ["RAW_REC_CASH_ACTIVITIES.ACCOUNT_DISPLAY_NAME"], test: null, held: 0, required: false, verdict: "unguarded" }] }] },
   { pipeline_id: "file-fee", dag_id: "swp_fee_accrual", name: "Fee accrual", available: false, reason: "no dbt manifest has been read yet", interfaces: ["FEECOMPUTATION"], flow: { promised: 812, loaded: 812 }, models: [] }] };
-const recView = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", rv: "table" }, history: liveHist, live: { dags: {} }, reconcile: recAll, recon: reconFix, rules: rulesFix }} />);
-const recVisual = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile" }, history: liveHist, live: { dags: {} }, reconcile: recAll, recon: reconFix, rules: rulesFix }} />);
+const recView = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", period: "day", rv: "table" }, history: liveHist, live: { dags: {} }, reconcile: recAll, recon: reconFix, rules: rulesFix }} />);
+const recVisual = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", period: "day" }, history: liveHist, live: { dags: {} }, reconcile: recAll, recon: reconFix, rules: rulesFix }} />);
 ok(/data-reconcile-visual/.test(recVisual) && /data-reconcile-view="visual"/.test(recVisual) && !/data-reconcile-date=/.test(recVisual) && /data-reconcile-view="table"/.test(recView) && !/data-reconcile-visual/.test(recView), "Reconcile opens as a picture and switches to the table");
 ok(/data-reconcile-filters/.test(recVisual) && /data-filter-pipe="swp_cash_processing"/.test(recVisual) && /data-filter-only/.test(recVisual) && /data-reconcile-filters/.test(recView), "both views carry the pipeline and gaps-only filters");
 ok(/data-recon-flow/.test(recVisual) && /data-flow-row="RECCASHACTIVITIES"/.test(recVisual) && /data-flow-row="EOD_POSITIONS"/.test(recVisual) && /2 arrived · 1 with a gap/.test(recVisual) && (recVisual.match(/data-flow-stage="/g) || []).length === 14, "the flow section draws every interface through the seven stages");
@@ -220,12 +220,12 @@ ok(/data-recon-rulesbar/.test(recVisual) && /data-rules-pipe-bar="swp_cash_proce
     { correction_key: "s1", kind: "corrected_file", dag_id: "bbh_file_ingestion", business_date: "2026-11-26", file_name: "EOD_POSITIONS", before_status: "QUARANTINED", after_status: "ARCHIVED", detected_at: "2026-11-26T09:00:00", detail: "corrected" },
     { correction_key: "s2", kind: "corrected_file", dag_id: "bbh_file_ingestion", business_date: "2026-11-26", file_name: "RECCASHACTIVITIES", before_status: "QUARANTINED", after_status: "ARCHIVED", detected_at: "2026-11-26T09:00:00", detail: "corrected" },
     { correction_key: "s3", kind: "rerun", dag_id: "bbh_file_ingestion", business_date: "2026-11-26", file_name: null, run_key: "x", before_status: "failed", after_status: "success", detected_at: "2026-11-26T10:00:00", detail: "rerun" }];
-  const shared = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", end: "2026-11-27" }, history: sharedHist, live: { pipelines: { "file-pos": { dag_id: "bbh_file_ingestion" }, "file-cash": { dag_id: "bbh_file_ingestion" } } }, reconcile: sharedCorr, recon: sharedRecon, rules: { business_date: "2026-11-27", pipelines: [] } }} />);
+  const shared = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", period: "day", end: "2026-11-27" }, history: sharedHist, live: { pipelines: { "file-pos": { dag_id: "bbh_file_ingestion" }, "file-cash": { dag_id: "bbh_file_ingestion" } } }, reconcile: sharedCorr, recon: sharedRecon, rules: { business_date: "2026-11-27", pipelines: [] } }} />);
   ok(/data-flow-empty/.test(shared) && /none of the 2 interfaces has arrived yet/.test(shared) && !/data-flow-row=/.test(shared) && /data-flow-waiting="2"/.test(shared) && /data-flow-wait="EOD_POSITIONS"/.test(shared) && /data-flow-last="2026-11-26"/.test(shared) && !/all reconciled/.test(shared),
      "a date nothing has arrived on says so once, lists the interfaces as chips, and offers the last date with files");
   // the service's own shape: a missing file carries the status "NOT ARRIVED", which must not count as an arrival
   const absent = { ...sharedRecon, rows: sharedRecon.rows.map((r) => ({ ...r, status: "NOT ARRIVED", load_gap: null })) };
-  const page = (query, history, recon) => renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", ...query }, history, live: { dags: {} }, reconcile: sharedCorr, recon, rules: { business_date: "2026-11-27", pipelines: [] } }} />);
+  const page = (query, history, recon) => renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", period: "day", ...query }, history, live: { dags: {} }, reconcile: sharedCorr, recon, rules: { business_date: "2026-11-27", pipelines: [] } }} />);
   const none = page({ end: "2026-11-27" }, sharedHist, absent);
   ok(/data-flow-empty/.test(none) && /data-flow-waiting="2"/.test(none) && /data-flow-last="2026-11-26"/.test(none) && !/data-flow-row=/.test(none) && !/all reconciled/.test(none), "NOT ARRIVED rows are waiting, never counted as arrived or reconciled");
   const some = page({ end: "2026-11-27" }, sharedHist, { ...absent, rows: [{ ...absent.rows[0], status: "ARCHIVED", promised: 5, loaded: 5, load_gap: 0, ok: true }, absent.rows[1]] });
@@ -233,6 +233,22 @@ ok(/data-recon-rulesbar/.test(recVisual) && /data-rules-pipe-bar="swp_cash_proce
   ok(/The flow for 2026-11-26/.test(page({}, sharedHist, absent)) && /The flow for 2026-11-27/.test(none), "Reconcile opens on the last date with files; a date in the address wins");
   const pending = { dags: { ...sharedHist.dags, "file-pos": [{ business_date: "2026-11-27", status: "amber", completeness: "pending" }] } };
   ok(/The flow for 2026-11-26/.test(page({}, pending, absent)), "a date still waiting for all its files is not a date with files");
+  // a week or a month: a row per business date instead of one date's flow
+  const pp = (o) => ({ pipeline_id: "file-pos", dag_id: "bbh_file_ingestion", pipeline: "End-of-day positions", state: "ok", expected: 2, arrived: 2, promised: 1000, loaded: 1000, staged: 1000, held: 0, landed: 990, gaps: [], waiting: [], ...o });
+  const sumFix = { from: "2026-11-01", to: "2026-11-27", landed_mode: "on_or_after", unreadable: ["POSITION_SUMMARY"], dates: [
+    { business_date: "2026-11-27", day: "business", state: "waiting", pipelines: [pp({ state: "waiting", arrived: 0, promised: null, loaded: null, held: null, landed: null, waiting: ["A", "B"] })] },
+    { business_date: "2026-11-26", day: "business", state: "gap", pipelines: [pp({ state: "gap", loaded: 996, gaps: [{ interface: "EOD_POSITIONS", kind: "rows", rows: 4 }] }), pp({ pipeline_id: "file-x", dag_id: "other_dag", state: "gap", arrived: 1, gaps: [{ interface: "TAXLOTS", kind: "failed", status: "QUARANTINED", error_code: "E1" }, { interface: "LOTS2", kind: "missing" }] })] },
+    { business_date: "2026-11-25", day: "business", state: "held", pipelines: [pp({ state: "held", held: 7 })] },
+    { business_date: "2026-11-24", day: "business", state: "ok", pipelines: [pp({})] }] };
+  const per = (query, reconPeriod = sumFix) => renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", ...query }, history: sharedHist, live: { dags: {} }, reconcile: sharedCorr, recon: sharedRecon, reconPeriod, rules: { pipelines: [] } }} />);
+  const monthly = per({});
+  ok(/data-recon-period="month"/.test(monthly) && (monthly.match(/data-period-date=/g) || []).length === 4 && !/data-recon-flow|data-recon-rulesbar/.test(monthly) && /data-recon-grid/.test(monthly), "Month shows a row per business date in place of the flow, and keeps the corrections");
+  ok(/4 business dates: 1 needs a look · 1 waiting for files · 1 rows held · 1 reconciled/.test(monthly) && /EOD_POSITIONS 4 rows short, TAXLOTS quarantined \(E1\), LOTS2 not arrived/.test(monthly) && /2 files still to come/.test(monthly) && /7 rows held in staging/.test(monthly), "each date says what to look at");
+  ok(/data-period-total[^>]*>.*?7 of 10<.*?4,000<.*?3,996</.test(monthly) && /not added up/.test(monthly) && /Could not be read: POSITION_SUMMARY/.test(monthly), "the total adds the rows, leaves a current-state target out, and names what could not be read");
+  ok(/data-recon-period="week"/.test(per({ period: "week", rv: "table" })) && !/data-reconcile-date=/.test(per({ period: "week", rv: "table" })) && /has no week or month/.test(per({}, { error: "This Integration 360 service has no week or month summary yet" })) && /reading the registry/.test(per({}, null)), "the week, the table view, a refusal and the wait");
+  ok(!/data-recon-period/.test(per({ period: "day" })) && /data-recon-flow/.test(per({ period: "day" })), "Day keeps the flow of one date");
+  const D = businessDates(44, new Date("2026-11-27T12:00:00Z"));
+  ok(reconcilePeriod("month", "2026-11-26", D).join() === "2026-11-01,2026-11-27" && reconcilePeriod("month", "2026-10-30", D).join() === "2026-10-01,2026-10-30" && reconcilePeriod("week", "2026-11-26", D).join() === "2026-11-20,2026-11-26", "the month runs to today, the week is five business dates");
   ok(/data-grid-row="file-pos"/.test(shared) && /data-grid-row="file-cash"/.test(shared) && /data-grid-row="bbh_file_ingestion"/.test(shared) && /shared DAG runs/.test(shared) && /data-corr-cell="file-cash:2026-11-26" data-corr-n="1"/.test(shared) && /data-corr-cell="file-pos:2026-11-26" data-corr-n="1"/.test(shared) && /data-corr-cell="bbh_file_ingestion:2026-11-26" data-corr-n="1"/.test(shared),
      "on a shared DAG each correction sits on its own pipeline's row, found through the file it names; a rerun with no file stays with the DAG");
 }
@@ -253,8 +269,8 @@ ok(/data-reconcile-pipe="swp_positions_processing"/.test(recView) && /data-recon
 ok((recView.match(/data-reconcile-row="/g) || []).length === 5 && /data-reconcile-row="restated_by"/.test(recView) && /rewritten later/.test(recView) && /data-reconcile-row="backfill"/.test(recView) && /backfill run 2 for the date, started 2026-11-27/.test(recView) && /QUARANTINED \(TRAILER_COUNT_MISMATCH\)/.test(recView),
   "every correction is a row with its kind, before, after and what changed");
 ok(/data-reconciles="/.test(recView) && /Still not reconciled/.test(recView), "each corrected date says how it reconciles now, from its current verdict");
-const recNone = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile" }, reconcile: [] }} />);
-const recNoneT = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", rv: "table" }, reconcile: [] }} />);
+const recNone = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", period: "day" }, reconcile: [] }} />);
+const recNoneT = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", period: "day", rv: "table" }, reconcile: [] }} />);
 ok(/no correction seen in the window/.test(recNone) && /reading the registry, stage 2 and the target/.test(recNone) && /none in the window/.test(recNoneT), "an empty window says so in every section, in both views");
 // time travel: the moments a date was seen, the state at one of them, what changed since
 const tlFix = { dag_id: "swp_cash_processing", business_date: "2026-11-27", first_seen: "2026-11-27T04:30:00", last_seen: "2026-11-28T09:30:00",

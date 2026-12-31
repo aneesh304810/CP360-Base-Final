@@ -144,6 +144,13 @@ export function writeQuery(hash, patch) {
   const qs = Object.entries(cur).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
   return qs ? `${route}?${qs}` : route;
 }
+/** The first and last date Reconcile reads for a period: the five business dates to `end`, or `end`'s whole month up to today. */
+export function reconcilePeriod(period, end, allDates) {
+  if (period === "day") return [end, end];
+  if (period === "week") return [periodDates("week", end, allDates)[0] || end, end];
+  const inMonth = allDates.filter((d) => d.slice(0, 7) === end.slice(0, 7));
+  return [`${end.slice(0, 7)}-01`, inMonth[inMonth.length - 1] || end];
+}
 /** The last date up to `end` on which a file pipeline received anything, from the service's own verdicts: demo history does not
  * count, nor does a date still waiting for its files. The files land the night of the business date, so today is usually empty. */
 export function lastFileDate(hist, end, pipelines = PIPELINES) {

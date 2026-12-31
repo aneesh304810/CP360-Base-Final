@@ -196,7 +196,7 @@ function FlowStrip({ th, r }) {
  * pipeline as a bar of verdicts with a chip per model, and the window's corrections on a calendar grid. Filters narrow all three. */
 // the service names an expected file with no registry row "NOT ARRIVED": that status is not an arrival
 const arrived = (r) => !!(r && !/^(NOT ARRIVED|ABSENT)$/i.test(String(r.status || "")) && (r.status || ["promised", "loaded", "staged", "held", "passed", "merged", "landed"].some((k) => r[k] != null)));
-export function ReconcileVisual({ th, date, days, recon, rules, corrections, hist, onOpen, onDate, pipelines = PIPELINES, only, pipe, openModelInit }) {
+export function ReconcileVisual({ correctionsOnly, th, date, days, recon, rules, corrections, hist, onOpen, onDate, pipelines = PIPELINES, only, pipe, openModelInit }) {
   const [openModel, setOpenModel] = React.useState(openModelInit || null);
   const keepDag = (d) => !pipe || d === pipe;
   const pipeOf = (r) => resolvePipe(r, pipelines);
@@ -225,7 +225,7 @@ export function ReconcileVisual({ th, date, days, recon, rules, corrections, his
   const chip = (v, k) => <span key={k} data-rule-verdict={v} style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 6, background: `${VERDICT_C[v] || th.border}33`, color: v === "proven" ? TEAL : v === "unguarded" ? "#5c7c94" : v === "held" || v === "failing" ? RED : "#b8800f", whiteSpace: "nowrap" }}>{VERDICT[v] ? VERDICT[v][0] : v}</span>;
   return (
     <div data-reconcile-visual>
-      {sec("data-recon-flow", `The flow for ${date}`, `one business date, not the ${days}-day window; each interface's rows through the stages, promised to landed; a red bar is a drop against the stage before, or rows held${flowSub ? ` · ${flowSub}` : ""}`, gaps ? RED : rows.length ? TEAL : "#b8800f",
+      {!correctionsOnly && sec("data-recon-flow", `The flow for ${date}`, `one business date, not the ${days}-day window; each interface's rows through the stages, promised to landed; a red bar is a drop against the stage before, or rows held${flowSub ? ` · ${flowSub}` : ""}`, gaps ? RED : rows.length ? TEAL : "#b8800f",
         allRows.length ? (
           <div style={{ display: "grid", gap: 6 }}>
             {!rows.length && (
@@ -255,7 +255,7 @@ export function ReconcileVisual({ th, date, days, recon, rules, corrections, his
             <div style={{ fontSize: 10.5, color: th.sub, marginTop: 4 }}>Promised is the trailer count. Held rows stay in Stage 2 with their DQ flag and never land. Merged and landed come from Stage 2 and the target for the date.</div>
           </div>) : <div style={{ fontSize: 11.5, color: th.sub }}>{recon && recon.error ? recon.error : !recon ? "reading the registry, stage 2 and the target…" : only ? "no interface with a gap" : "no registry row for any pipeline on this date: the files have not arrived, or the control connection is not configured"}</div>)}
 
-      {sec("data-recon-rulesbar", `The transformation rules for ${date}`, "per pipeline, every derived column's rule as a verdict: held or failing in red, warned or required in amber, proven in teal, unguarded grey · click a model to read its rules", pipes.some((p) => (p.summary || {}).held || (p.summary || {}).failing) ? RED : TEAL,
+      {!correctionsOnly && sec("data-recon-rulesbar", `The transformation rules for ${date}`, "per pipeline, every derived column's rule as a verdict: held or failing in red, warned or required in amber, proven in teal, unguarded grey · click a model to read its rules", pipes.some((p) => (p.summary || {}).held || (p.summary || {}).failing) ? RED : TEAL,
         pipes.length ? (
           <div style={{ display: "grid", gap: 10 }}>
             {pipes.map((p) => {
@@ -334,7 +334,53 @@ export function ReconcileVisual({ th, date, days, recon, rules, corrections, his
     </div>);
 }
 
-export default function Integration360Reconcile({ t = {}, corrections, hist, days, onDays, onOpen, onDate, date, recon, rules, view = "visual", onView, pipelines = PIPELINES }) {
+const PERIOD_STATE = { ok: ["reconciled", TEAL], held: ["rows held", "#b8800f"], waiting: ["waiting for files", "#5c7c94"], gap: ["needs a look", RED] };
+const STATE_RANK = ["ok", "held", "waiting", "gap"];
+const total = (list, k) => { const v = list.map((r) => r[k]).filter((x) => x != null); return v.length ? v.reduce((a, x) => a + Number(x), 0) : null; };
+const gapText = (g) => (g.kind === "missing" ? `${g.interface} not arrived` : g.kind === "rows" ? `${g.interface} ${n(Math.abs(g.rows))} rows ${g.rows > 0 ? "short" : "over"}` : `${g.interface} ${String(g.status || g.kind).toLowerCase()}${g.error_code ? ` (${g.error_code})` : ""}`);
+
+/** The week or the month: one row per business date, newest first, with the files and rows of every pipeline kept by the filter
+ * and what to look at. A date opens its own flow. data: the service's /recon/summary. */
+export function PeriodSummary({ th, period, data, keepDag = () => true, only, onDay, canOpen = () => true }) {
+  const box = (tone, title, body) => <div data-recon-period={period} style={{ marginTop: 12, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${tone}`, borderRadius: 10, padding: "10px 14px 12px", fontSize: 11.5, color: th.sub }}><div style={{ marginBottom: 6 }}><b style={{ fontSize: 12.5, color: th.text }}>{title}</b></div>{body}</div>;
+  const name = `The ${period} by business date`;
+  if (!data) return box(th.border, name, "reading the registry, staging and the target for the period…");
+  if (data.error) return box(RED, name, <span data-recon-period-error>{data.error}</span>);
+  const all = (data.dates || []).map((d) => {
+    const ps = d.pipelines.filter((p) => keepDag(p.dag_id));
+    const state = ps.reduce((a, p) => (STATE_RANK.indexOf(p.state) > STATE_RANK.indexOf(a) ? p.state : a), "ok");
+    return { ...d, ps, state, gaps: ps.flatMap((p) => p.gaps), waiting: ps.flatMap((p) => p.waiting), ...Object.fromEntries(["expected", "arrived", "promised", "loaded", "held", "landed"].map((k) => [k, total(ps, k)])) };
+  }).filter((d) => d.ps.length);
+  const rows = only ? all.filter((d) => d.state === "gap" || d.state === "held") : all;
+  const count = (s) => all.filter((d) => d.state === s).length;
+  const current = data.landed_mode === "on_or_after";      // the target keeps current state only: its counts cannot be added up across dates
+  const num = { padding: "5px 8px", textAlign: "right", fontFamily: MONO, whiteSpace: "nowrap" }, cell = { padding: "5px 8px" };
+  const val = (v) => (v == null ? "·" : n(v));
+  const says = STATE_RANK.filter(count).reverse().map((s) => `${count(s)} ${PERIOD_STATE[s][0]}`).join(" · ");
+  return box(count("gap") ? RED : count("held") ? "#b8800f" : TEAL, `${name} · ${data.from} to ${data.to}`, (
+    <>
+      <div data-recon-period-says style={{ marginBottom: 6 }}>{all.length ? `${all.length} business date${all.length === 1 ? "" : "s"}: ${says}. Click a date to open its flow.` : "no business date in the period for this pipeline"}</div>
+      {rows.length > 0 && <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, color: th.text }}>
+        <thead><tr style={{ color: th.sub }}>{["Business date", "Files arrived", "Promised", "Loaded", "Held", "Landed", "Status", "What to look at"].map((h, i) => <th key={h} style={{ fontWeight: 700, padding: "4px 8px", textAlign: i > 0 && i < 6 ? "right" : "left", borderBottom: `1px solid ${th.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+        <tbody>{rows.map((d) => { const st = PERIOD_STATE[d.state]; const what = d.gaps.map(gapText); const open = onDay && canOpen(d.business_date); return (
+          <tr key={d.business_date} data-period-date={d.business_date} data-period-state={d.state} style={{ borderBottom: `1px solid ${th.border}` }}>
+            <td style={{ ...cell, whiteSpace: "nowrap" }}>{open ? <button type="button" onClick={() => onDay(d.business_date)} style={{ font: "inherit", fontFamily: MONO, fontWeight: 700, color: BLUE, background: "none", border: 0, padding: 0, cursor: "pointer" }}>{d.business_date}</button> : <span style={{ fontFamily: MONO }}>{d.business_date}</span>}{d.day !== "business" ? <span style={{ color: th.sub }}> {d.day}</span> : null}</td>
+            <td style={num}>{d.arrived} of {d.expected}</td>
+            <td style={num}>{val(d.promised)}</td>
+            <td style={{ ...num, color: d.gaps.some((g) => g.kind === "rows") ? RED : th.text }}>{val(d.loaded)}</td>
+            <td style={{ ...num, color: d.held ? RED : th.text }}>{val(d.held)}</td>
+            <td style={num}>{val(d.landed)}</td>
+            <td style={{ ...cell, fontWeight: 700, color: st[1], whiteSpace: "nowrap" }}>{st[0]}</td>
+            <td style={cell} title={what.join("\n") || undefined}>{what.length ? `${what.slice(0, 3).join(", ")}${what.length > 3 ? ` and ${what.length - 3} more` : ""}` : d.held ? `${n(d.held)} rows held in staging` : d.waiting.length ? `${d.waiting.length} file${d.waiting.length === 1 ? "" : "s"} still to come` : ""}</td>
+          </tr>); })}</tbody>
+        <tfoot><tr data-period-total style={{ fontWeight: 700 }}><td style={cell}>Total</td><td style={num}>{total(rows, "arrived")} of {total(rows, "expected")}</td><td style={num}>{val(total(rows, "promised"))}</td><td style={num}>{val(total(rows, "loaded"))}</td><td style={num}>{val(total(rows, "held"))}</td><td style={num}>{current ? "" : val(total(rows, "landed"))}</td><td /><td /></tr></tfoot>
+      </table></div>}
+      {rows.length === 0 && all.length > 0 && <div>no date with a gap or a held row</div>}
+      <div style={{ fontSize: 10.5, marginTop: 6 }}>A dot is a count that was not read.{current ? " Landed is the target rows updated on or after the date, so it is not added up." : ""}{(data.unreadable || []).length ? <span data-period-unreadable style={{ color: RED }}> Could not be read: {data.unreadable.join(", ")}.</span> : null}</div>
+    </>));
+}
+
+export default function Integration360Reconcile({ period = "day", periodData, onDay, canOpen, t = {}, corrections, hist, days, onDays, onOpen, onDate, date, recon, rules, view = "visual", onView, pipelines = PIPELINES }) {
   const th = { text: t.text || NAVY, sub: t.sub || "#5c7c94", panel: t.panel || "#fff", border: t.border || "#d9dee3" };
   const [only, setOnly] = React.useState(false);
   const [pipe, setPipe] = React.useState("");
@@ -372,7 +418,7 @@ export default function Integration360Reconcile({ t = {}, corrections, hist, day
         </tr>); })}</tbody>
     </table>) : <div style={{ fontSize: 11.5, color: th.sub }}>{empty}</div>);
   const ghost = (on) => ({ font: "inherit", fontSize: 11, padding: "3px 9px", cursor: "pointer", border: `1px solid ${on ? th.text : th.border}`, borderRadius: 6, background: on ? th.text : th.panel, color: on ? "#fff" : th.text, fontWeight: on ? 700 : 500 });
-  const dagsSeen = [...new Set([...(recon && recon.rows ? recon.rows : []).map((r) => r.dag_id), ...(rules && rules.pipelines ? rules.pipelines : []).map((p) => p.dag_id), ...rows.map((r) => r.dag_id)].filter(Boolean))];
+  const dagsSeen = [...new Set([...((periodData && periodData.dates) || []).flatMap((d) => d.pipelines.map((p) => p.dag_id)), ...(recon && recon.rows ? recon.rows : []).map((r) => r.dag_id), ...(rules && rules.pipelines ? rules.pipelines : []).map((p) => p.dag_id), ...rows.map((r) => r.dag_id)].filter(Boolean))];
   const nameOf = (d) => { const ps = pipelines.filter((x) => x.dag_id === d); return ps.length === 1 ? ps[0].name : ps.length > 1 ? `${d} · ${ps.length} pipelines` : d; };
   const filters = (
     <div data-reconcile-filters style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8, fontSize: 11 }}>
@@ -384,15 +430,18 @@ export default function Integration360Reconcile({ t = {}, corrections, hist, day
       <button type="button" data-filter-only aria-pressed={only} onClick={() => setOnly((v) => !v)} style={ghost(only)}>only gaps, held and unreconciled</button>
     </div>);
   const keepDag = (d) => !pipe || d === pipe;
+  const whole = period !== "day";      // a week or a month: the dates; a day: that date's flow and rules
+  const periodTable = whole && <PeriodSummary th={th} period={period} data={periodData} keepDag={keepDag} only={only} onDay={onDay} canOpen={canOpen} />;
   if (view !== "table") return (
     <div data-reconcile="ok" style={{ marginTop: 12 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 11.5, color: th.sub }}>
         <b style={{ fontSize: 13, color: th.text }}>Reconcile</b>
-        <span>the whole reconciliation as a picture: the flow through the stages and the verdict for the chosen date, the rules reconciled, then every correction of the last {days} days · the table view has every number</span>
+        <span>{whole ? `every business date of the ${period}, then every correction of the last ${days} days` : <>the whole reconciliation as a picture: the flow through the stages and the verdict for the chosen date, the rules reconciled, then every correction of the last {days} days · the table view has every number</>}</span>
         {onDays && <span style={{ marginLeft: "auto", display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>{[14, 31, 62, 93].map((d) => <button key={d} type="button" aria-pressed={days === d} onClick={() => onDays(d)} style={{ font: "inherit", fontSize: 11.5, fontWeight: days === d ? 700 : 500, padding: "3px 10px", border: 0, cursor: "pointer", background: days === d ? th.text : th.panel, color: days === d ? "#fff" : th.text }}>{d} days</button>)}</span>}
       </div>
       {filters}
-      <ReconcileVisual th={th} date={date} days={days} recon={recon} rules={rules} corrections={corrections} hist={hist} onOpen={onOpen} onDate={onDate} only={only} pipe={pipe} pipelines={pipelines} />
+      {periodTable}
+      <ReconcileVisual correctionsOnly={whole} th={th} date={date} days={days} recon={recon} rules={rules} corrections={corrections} hist={hist} onOpen={onOpen} onDate={onDate} only={only} pipe={pipe} pipelines={pipelines} />
       <div data-reconcile-tiles style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0,1fr))", gap: 10, marginTop: 12 }}>
         {tile("Corrections", n(rows.filter((r) => keepDag(r.dag_id)).length), `${summary.filter((s2) => keepDag(s2.dag_id)).length} pipeline${summary.length === 1 ? "" : "s"}`)}
         {tile("Data corrections", n(data.filter((r) => keepDag(r.dag_id)).length), "files re-delivered, reloaded, restated", data.length ? PURPLE : th.text)}
@@ -406,12 +455,13 @@ export default function Integration360Reconcile({ t = {}, corrections, hist, day
     <div data-reconcile="ok" style={{ marginTop: 12 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 11.5, color: th.sub }}>
         <b style={{ fontSize: 13, color: th.text }}>Reconcile</b>
-        <span>the whole reconciliation: the counts through every stage and the correctness check for the chosen date, then every correction of the last {days} days · a corrected date's "reconciles now" is its current verdict</span>
+        <span>{whole ? `every business date of the ${period}, then every correction of the last ${days} days` : <>the whole reconciliation: the counts through every stage and the correctness check for the chosen date, then every correction of the last {days} days · a corrected date's "reconciles now" is its current verdict</>}</span>
         {onDays && <span style={{ marginLeft: "auto", display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>{[14, 31, 62, 93].map((d) => <button key={d} type="button" aria-pressed={days === d} onClick={() => onDays(d)} style={{ font: "inherit", fontSize: 11.5, fontWeight: days === d ? 700 : 500, padding: "4px 10px", border: 0, background: days === d ? NAVY : th.panel, color: days === d ? "#fff" : th.text, cursor: "pointer" }}>{d} days</button>)}</span>}
       </div>
       {filters}
-      {date && <ReconciliationForDate th={th} date={date} recon={recon && recon.rows ? { ...recon, rows: recon.rows.filter((r) => keepDag(r.dag_id) && (!only || r.ok === false)) } : recon} hist={hist} onOpen={onOpen} />}
-      {date && <TransformationRules th={th} date={date} rules={rules && rules.pipelines ? { ...rules, pipelines: rules.pipelines.filter((p) => keepDag(p.dag_id)) } : rules} onOpen={onOpen} />}
+      {periodTable}
+      {!whole && date && <ReconciliationForDate th={th} date={date} recon={recon && recon.rows ? { ...recon, rows: recon.rows.filter((r) => keepDag(r.dag_id) && (!only || r.ok === false)) } : recon} hist={hist} onOpen={onOpen} />}
+      {!whole && date && <TransformationRules th={th} date={date} rules={rules && rules.pipelines ? { ...rules, pipelines: rules.pipelines.filter((p) => keepDag(p.dag_id)) } : rules} onOpen={onOpen} />}
       <div data-reconcile-tiles style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0,1fr))", gap: 10, marginTop: 10 }}>
         {tile("Corrections", n(rows.length), `${summary.length} pipeline${summary.length === 1 ? "" : "s"}`)}
         {tile("Data corrections", n(data.length), "files re-delivered, reloaded, restated", data.length ? PURPLE : th.text)}
