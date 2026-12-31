@@ -74,7 +74,7 @@ export const integration360Api = {
  * designed names once the service has answered, so every call for a run, a DAG drawing or a timeline names the real DAG. */
 export function withLiveDags(pipelines, live) {
   const pipes = (live && live.pipelines) || {};
-  return pipelines.map((p) => { const lp = pipes[p.id]; return lp ? { ...p, dag_id: lp.dag_id || p.dag_id, transformation_dag_id: lp.transformation_dag_id || null, designed_dag_id: p.dag_id } : p; });
+  return pipelines.map((p) => { const lp = pipes[p.id]; return lp ? { ...p, dag_id: lp.dag_id || p.dag_id, transformation_dag_id: lp.transformation_dag_id || null, designed_dag_id: p.dag_id, interfaces: (lp.interfaces && lp.interfaces.length ? lp.interfaces : p.interfaces) || [] } : p; });
 }
 export const liveStatus = (d) => (d && d.status) || null;
 

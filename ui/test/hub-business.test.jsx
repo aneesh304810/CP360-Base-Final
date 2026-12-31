@@ -215,6 +215,10 @@ console.log("-- a graph the size of the deployed lineage");
   const dflt = renderToStaticMarkup(<HubWires t={tLight} graph={g} failed={g.focus} />);
   ok(/data-wires-sidebar/.test(dflt) && (dflt.match(/data-subject="/g) || []).length === 44 && /data-subject="SRC:ACCOUNTS" data-subject-failed="1" aria-pressed="true"/.test(dflt) && /data-subject="all"/.test(dflt) && /filter tables/.test(dflt) && /SOURCE FILES/i.test(dflt) && /BRONZE · RAW/i.test(dflt) && /SILVER · STAGE 2 · STAGING/i.test(dflt) && /SILVER · STAGE 2 · INTERMEDIATE/i.test(dflt) && /GOLD · MARTS/i.test(dflt) && (dflt.match(/data-lane-group="/g) || []).length === 5 && (dflt.match(/data-lane="/g) || []).length === 5 && /a lane is a layer/.test(dflt),
      "first sight on a failure: a sidebar listing every table in three groups with a filter, ACCOUNTS marked and chosen, and 'everything' at the foot");
+  const foldedSrc = renderToStaticMarkup(<HubWires t={tLight} graph={g} failed={g.focus} foldInit={["SRC"]} />);
+  ok(/data-lane-group="SRC" data-lane-folded="1"/.test(foldedSrc) && !/data-lane-group="STG1" data-lane-folded/.test(foldedSrc) && (foldedSrc.match(/data-subject="SRC:/g) || []).length === 0 && (foldedSrc.match(/data-subject="STG1:/g) || []).length === 12
+     && /data-lane="SRC" data-lane-tables="[0-9]+" data-lane-folded="1"/.test(foldedSrc) && /▸ SOURCE FILES/.test(foldedSrc) && /folded</.test(foldedSrc) && /data-lane-head/.test(foldedSrc) && /data-table="SRC:ACCOUNTS" data-folded="/.test(foldedSrc) && !/data-table="STG1:raw_accounts" data-folded="/.test(foldedSrc),
+     "a folded lane closes its group in the list and draws its tables one line each in the picture; both headers toggle the same fold");
   ok(new RegExp(`ACCOUNTS: ${chT.size} tables, ${ch.nodes.length} columns`).test(dflt) && (dflt.match(/data-table="/g) || []).length === chT.size && !/data-wires-pick/.test(dflt) && /stg_accounts\.acco_2 failed here/.test(dflt) && /from the file to where it lands, by layer, and nothing else/.test(dflt),
      `the picture is ACCOUNTS's chain only: ${(dflt.match(/data-table="/g) || []).length} tables drawn`);
   const quiet = { ...g, focus: null };

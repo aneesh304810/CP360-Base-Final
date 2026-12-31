@@ -204,7 +204,7 @@ export function wiresCsv(graph) {
   return [head.join(",")].concat(graph.edges.map((e) => { const a = byId[e.from] || {}, b = byId[e.to] || {}; return [a.table, a.column, b.table, b.column, (OPS[e.kind] || OPS.direct).label, e.label, e.transform].map(esc).join(","); })).join("\n");
 }
 
-export default function HubWires({ t, graph, failed, title, subjectInit }) {
+export default function HubWires({ t, graph, failed, title, subjectInit, foldInit }) {
   const border = t.border || "#d9dee3", sub = t.sub || "#4a5560", text = t.text || "#1a1a1a", panel = t.panel || "#fff", bg = t.bg || "#f4f6f8", muted = t.textMuted || "#7a8690";
   const [pick, setPick] = useState(failed || graph.focus || null);
   const [onlyX, setOnlyX] = useState(false);
@@ -222,6 +222,8 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
   // a big graph is never shown whole by default: the reader picks a main table and sees its lineage; "everything" is a click away
   const subj = useMemo(() => (big ? subjects(graph, focus) : { sources: [], models: [], targets: [] }), [graph, big, focus]);
   const [sideFind, setSideFind] = useState("");
+  const [folded, setFolded] = useState(() => new Set(foldInit || []));   // lanes folded shut: the sidebar group closes and the lane's tables go to one line each, from either header
+  const toggleLane = (key) => setFolded((f) => { const next = new Set(f); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const [subject, setSubject] = useState(() => {
     if (!big) return "all";
     if (subjectInit !== undefined) return subjectInit;             // a deep link or a test says where to start
@@ -235,12 +237,13 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
   const openSet = useMemo(() => (open === "all" ? allTables : open || (bigBase ? fitOpen(base, focus, budget) : allTables)), [open, allTables, bigBase, base, focus, budget]);
   const toggleTable = (key) => setOpen((o) => { const next = new Set(o === "all" ? allTables : o || openSet); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const shown = useMemo(() => {
-    if (!bigBase || open === "all" || drill) return null;
+    const everything = !bigBase || open === "all" || drill;
+    if (everything && !folded.size) return null;
     const keep = new Set();
     const f = find.trim().toLowerCase();
-    base.nodes.forEach((n) => { if (openSet.has(`${n.stage}:${n.table}`) || (f && `${n.table}.${n.column}`.toLowerCase().includes(f))) keep.add(n.id); });
+    base.nodes.forEach((n) => { if (folded.has(laneOf(n))) return; if (everything || openSet.has(`${n.stage}:${n.table}`) || (f && `${n.table}.${n.column}`.toLowerCase().includes(f))) keep.add(n.id); });
     return keep;
-  }, [base, focus, bigBase, open, openSet, find, drill]);
+  }, [base, focus, bigBase, open, openSet, find, drill, folded]);
   const L = useMemo(() => wireLayout(G, shown ? (n) => shown.has(n.id) : undefined), [G, shown]);
   const drillTo = (key) => { setDrill(key); setFind(""); };
   const drilled = drill ? { key: drill, table: drill.split(":").slice(1).join(":"), cols: graph.nodes.filter((n) => `${n.stage}:${n.table}` === drill).length,
@@ -322,9 +325,12 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
             if (!rows.length) return null;
             const w = laneWords(ln.key, graph.stage_labels);
             return (
-              <div key={ln.key} data-lane-group={ln.key}>
-                <div style={{ ...eyebrow, padding: "7px 10px 3px", fontSize: 9, color: ln.fg, display: "flex", justifyContent: "space-between" }}><span>{w.title}</span><span style={{ fontWeight: 400, letterSpacing: 0 }}>{rows.length}</span></div>
-                {rows.map((x) => {
+              <div key={ln.key} data-lane-group={ln.key} data-lane-folded={folded.has(ln.key) ? "1" : undefined}>
+                <div role="button" tabIndex={0} aria-expanded={!folded.has(ln.key)} onClick={() => toggleLane(ln.key)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") toggleLane(ln.key); }}
+                  title={folded.has(ln.key) ? `open ${w.title}: list its tables and open them in the picture` : `fold ${w.title}: hide its tables here and draw them one line each in the picture`}
+                  style={{ ...eyebrow, padding: "7px 10px 3px", fontSize: 9, color: ln.fg, display: "flex", justifyContent: "space-between", cursor: "pointer", userSelect: "none" }}>
+                  <span>{folded.has(ln.key) ? "▸ " : "▾ "}{w.title}</span><span style={{ fontWeight: 400, letterSpacing: 0 }}>{rows.length}</span></div>
+                {!folded.has(ln.key) && rows.map((x) => {
                   const on = subject === x.key;
                   return (
                     <div key={x.key} role="button" tabIndex={0} data-subject={x.key} data-subject-failed={x.failed ? "1" : undefined} aria-pressed={on}
@@ -368,14 +374,17 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
             const prev = L.lanes[L.lanes.indexOf(ln) - 1];
             const join = prev && (graph.stage_labels || {}).STG1 === "RAW" ? { STG1: "loader ▸", STG2a: "dbt staging ▸", STG2b: "dbt intermediate ▸", DWH: "dbt marts ▸" }[ln.key] : null;
             return (
-              <g key={ln.key} data-lane={ln.key} data-lane-tables={ln.tables}>
-                <rect x={ln.x} y={2} width={ln.w} height={L.H - 4} rx="10" fill={ln.c} opacity="0.09" />
+              <g key={ln.key} data-lane={ln.key} data-lane-tables={ln.tables} data-lane-folded={folded.has(ln.key) ? "1" : undefined}>
+                <rect x={ln.x} y={2} width={ln.w} height={L.H - 4} rx="10" fill={ln.c} opacity={folded.has(ln.key) ? 0.05 : 0.09} />
                 <rect x={ln.x} y={2} width={ln.w} height="4" rx="2" fill={ln.c} />
-                <text x={ln.x + 10} y={21} fontSize="10" fontWeight="800" letterSpacing="1" fill={ln.fg}>{w.title}</text>
-                <text x={ln.x + ln.w - 10} y={21} fontSize="9.5" textAnchor="end" fill={ln.fg}>{ln.tables === total ? `${ln.tables} table${ln.tables === 1 ? "" : "s"}` : `${ln.tables} of ${total}`}</text>
-                <text x={ln.x + 10} y={35} fontSize="8.5" fill={muted}>{w.means}</text>
+                <g data-lane-head onClick={() => toggleLane(ln.key)} style={{ cursor: "pointer" }} role="button" tabIndex={0} aria-expanded={!folded.has(ln.key)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") toggleLane(ln.key); }}>
+                  <rect x={ln.x} y={6} width={ln.w} height={LANE_HEAD - 8} fill="transparent" />
+                  <text x={ln.x + 10} y={21} fontSize="10" fontWeight="800" letterSpacing="1" fill={ln.fg}>{folded.has(ln.key) ? "▸ " : "▾ "}{w.title}</text>
+                  <text x={ln.x + ln.w - 10} y={21} fontSize="9.5" textAnchor="end" fill={ln.fg}>{folded.has(ln.key) ? "folded" : ln.tables === total ? `${ln.tables} table${ln.tables === 1 ? "" : "s"}` : `${ln.tables} of ${total}`}</text>
+                  <text x={ln.x + 10} y={35} fontSize="8.5" fill={muted}>{w.means}</text>
+                  <title>{`${w.title}: ${w.means}\n${folded.has(ln.key) ? "click to open the lane here and in the list" : "click to fold the lane: its tables go to one line each and the list closes"}`}</title>
+                </g>
                 {join && <text x={ln.x - LANE_GAP / 2} y={L.H - 8} fontSize="8.5" textAnchor="middle" fill={muted}>{join}</text>}
-                <title>{`${w.title}: ${w.means}`}</title>
               </g>);
           })}
           {bundles.map((m, i) => {
