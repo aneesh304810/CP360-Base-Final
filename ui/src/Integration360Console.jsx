@@ -13,7 +13,7 @@ import Integration360TimeTravel from "./Integration360TimeTravel.jsx";
 import Integration360TimeTravelAll from "./Integration360TimeTravelAll.jsx";
 import Integration360DataPoint from "./Integration360DataPoint.jsx";
 import Integration360Models from "./Integration360Models.jsx";
-import { businessDates, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur, fmtDay, fmtMonth } from "./integration360History.js";
+import { businessDates, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, lastFileDate, fmtDur, fmtDay, fmtMonth } from "./integration360History.js";
 
 // Integration 360 console: three levels with an address each.
 //   Dashboard  #guardrails                       period, KPIs, needs attention, the day's board, the month grid, search
@@ -137,10 +137,12 @@ function remembered(key, fetcher) {
 }
 
 /* ------------------------------------------------------------------ level 1: dashboard */
-function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipelines, live, health, collection, go, crumbs, filesInit, reconcileInit, reconInit, rulesInit, timelinesInit, rangeInit, calendarInit, correctionsInit, datapointInit, costInit, evidenceInit }) {
+function Dashboard({ t, th, q, hist, allDates, dates, period, end: endIn, today, pipelines, live, health, collection, go, crumbs, filesInit, reconcileInit, reconInit, rulesInit, timelinesInit, rangeInit, calendarInit, correctionsInit, datapointInit, costInit, evidenceInit }) {
   const [text, setText] = useState(q.q || "");
   // the File ingestion view: the registry over a window, read live through the service
   const view = q.view === "files" ? "files" : q.view === "reconcile" ? "reconcile" : q.view === "time" ? "time" : q.view === "cost" ? "cost" : q.view === "evidence" ? "evidence" : "pipelines";
+  // the files land the night of the business date, so Reconcile opens on the last date that has files unless the address names one
+  const end = view === "reconcile" && !allDates.includes(q.end) ? lastFileDate(hist, endIn, pipelines) || endIn : endIn;
   // the cost meter over a window, and the control evidence for the chosen date, both read through the service
   const cdays = Number(q.cdays) || 31;
   const [costReport, setCostReport] = useState(costInit === undefined ? null : costInit);
@@ -186,12 +188,16 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
   useEffect(() => {
     if (view !== "reconcile" || rulesInit !== undefined) return;
     setRulesAll(null);
-    integration360Api.rules(end).then(setRulesAll).catch((e) => setRulesAll({ pipelines: [], error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+    let on = true;   // the date can move while a read is out: only the current date's answer is kept
+    integration360Api.rules(end).then((r) => on && setRulesAll(r)).catch((e) => on && setRulesAll({ pipelines: [], error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+    return () => { on = false; };
   }, [view, end]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (view !== "reconcile" || reconInit !== undefined) return;
     setReconAll(null);
-    integration360Api.recon(end).then(setReconAll).catch((e) => setReconAll({ rows: [], error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+    let on = true;   // the date can move while a read is out: only the current date's answer is kept
+    integration360Api.recon(end).then((r) => on && setReconAll(r)).catch((e) => on && setReconAll({ rows: [], error: String(e && e.message || "the service did not answer").replace(/^\d{3}\s*/, "") }));
+    return () => { on = false; };
   }, [view, end]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (view !== "reconcile" || reconcileInit !== undefined) return;

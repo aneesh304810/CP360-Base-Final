@@ -1,5 +1,6 @@
 import React from "react";
 import { PIPELINES } from "./hubPipelines.js";
+import { lastFileDate } from "./integration360History.js";
 
 /**
  * Reconcile: every correction Integration 360 saw across all pipelines in a window, after the fact. Two families:
@@ -193,7 +194,8 @@ function FlowStrip({ th, r }) {
 
 /** The visual reconciliation: the flow per interface for the date with the verdict beside it, the transformation rules per
  * pipeline as a bar of verdicts with a chip per model, and the window's corrections on a calendar grid. Filters narrow all three. */
-const arrived = (r) => !!(r && (r.status || ["promised", "loaded", "staged", "held", "passed", "merged", "landed"].some((k) => r[k] != null)));
+// the service names an expected file with no registry row "NOT ARRIVED": that status is not an arrival
+const arrived = (r) => !!(r && !/^(NOT ARRIVED|ABSENT)$/i.test(String(r.status || "")) && (r.status || ["promised", "loaded", "staged", "held", "passed", "merged", "landed"].some((k) => r[k] != null)));
 export function ReconcileVisual({ th, date, days, recon, rules, corrections, hist, onOpen, onDate, pipelines = PIPELINES, only, pipe, openModelInit }) {
   const [openModel, setOpenModel] = React.useState(openModelInit || null);
   const keepDag = (d) => !pipe || d === pipe;
@@ -203,7 +205,7 @@ export function ReconcileVisual({ th, date, days, recon, rules, corrections, his
   const waiting = allRows.filter((r) => !arrived(r));
   const verdictOf = (r) => { const p = pipeOf(r); const v = p && hist && hist[p.id] ? hist[p.id].find((x) => x.business_date === date) : null; return v && v.status !== "none" ? v : null; };
   // the last date anything arrived on, from the history: offered when the chosen date is still empty
-  const lastWithFiles = (() => { let best = null; Object.values(hist || {}).forEach((list) => (list || []).forEach((x) => { if (x.status && x.status !== "none" && x.business_date < date && (!best || x.business_date > best)) best = x.business_date; })); return best; })();
+  const lastWithFiles = (() => { const d = lastFileDate(hist, date, pipelines); return d && d < date ? d : null; })();
   const word = (v, good) => (!v || v === "unknown" ? ["unknown", th.sub] : good.includes(v) ? [v.replace("_", " "), TEAL] : v === "pending" || v === "warning" || v === "held" ? [v, "#b8800f"] : [v, RED]);
   const pipes = (rules && !rules.error ? rules.pipelines || [] : []).filter((p) => keepDag(p.dag_id));
   const { rows: corr } = reconcileRows(corrections || [], hist, pipelines);
@@ -223,7 +225,7 @@ export function ReconcileVisual({ th, date, days, recon, rules, corrections, his
   const chip = (v, k) => <span key={k} data-rule-verdict={v} style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 6, background: `${VERDICT_C[v] || th.border}33`, color: v === "proven" ? TEAL : v === "unguarded" ? "#5c7c94" : v === "held" || v === "failing" ? RED : "#b8800f", whiteSpace: "nowrap" }}>{VERDICT[v] ? VERDICT[v][0] : v}</span>;
   return (
     <div data-reconcile-visual>
-      {sec("data-recon-flow", `The flow for ${date}`, `each interface's rows through the stages, promised to landed; a red bar is a drop against the stage before, or rows held${flowSub ? ` · ${flowSub}` : ""}`, gaps ? RED : rows.length ? TEAL : "#b8800f",
+      {sec("data-recon-flow", `The flow for ${date}`, `one business date, not the ${days}-day window; each interface's rows through the stages, promised to landed; a red bar is a drop against the stage before, or rows held${flowSub ? ` · ${flowSub}` : ""}`, gaps ? RED : rows.length ? TEAL : "#b8800f",
         allRows.length ? (
           <div style={{ display: "grid", gap: 6 }}>
             {!rows.length && (

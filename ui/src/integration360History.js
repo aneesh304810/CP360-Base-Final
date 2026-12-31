@@ -144,6 +144,20 @@ export function writeQuery(hash, patch) {
   const qs = Object.entries(cur).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
   return qs ? `${route}?${qs}` : route;
 }
+/** The last date up to `end` on which a file pipeline received anything, from the service's own verdicts: demo history does not
+ * count, nor does a date still waiting for its files. The files land the night of the business date, so today is usually empty. */
+export function lastFileDate(hist, end, pipelines = PIPELINES) {
+  let best = null;
+  for (const p of pipelines) {
+    if (p.channel !== "file") continue;
+    for (const r of (hist && hist[p.id]) || []) {
+      if (r.illustrative || !r.status || r.status === "none" || r.status === "planned" || r.business_date > end) continue;
+      if (["pending", "missing", "unknown"].includes(r.completeness)) continue;
+      if (!best || r.business_date > best) best = r.business_date;
+    }
+  }
+  return best;
+}
 /** Which level the address names: dash, pipe or run. */
 export const levelOf = (q) => (q.p && q.d ? "run" : q.p ? "pipe" : "dash");
 
