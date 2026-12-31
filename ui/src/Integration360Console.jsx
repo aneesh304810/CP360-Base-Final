@@ -8,7 +8,7 @@ import LiveDag, { derivationOf } from "./LiveDag.jsx";
 import Integration360Files from "./Integration360Files.jsx";
 import Integration360Cost from "./Integration360Cost.jsx";
 import Integration360Evidence from "./Integration360Evidence.jsx";
-import Integration360Reconcile from "./Integration360Reconcile.jsx";
+import Integration360Reconcile, { pipelineGroups, mergedNote, FILE_STAGES, PIPE_STAGES } from "./Integration360Reconcile.jsx";
 import Integration360TimeTravel from "./Integration360TimeTravel.jsx";
 import Integration360TimeTravelAll from "./Integration360TimeTravelAll.jsx";
 import Integration360DataPoint from "./Integration360DataPoint.jsx";
@@ -386,12 +386,16 @@ function FilesPanel({ th, files, date, title }) {
       {rows.length > 0 && (
         <table data-recon-rows style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, marginTop: 8 }}>
           <thead><tr style={{ color: th.sub, textAlign: "left" }}>{["Interface", "Status", "Promised", "Loaded", "Staged", "Held", "Passed", "Merged", "Landed", "Gap"].map((h) => <th key={h} style={{ fontWeight: 700, padding: "4px 8px", borderBottom: `1px solid ${th.border}` }}>{h}</th>)}</tr></thead>
-          <tbody>{rows.map((r, i) => <tr key={i} data-recon={r.interface}>
+          <tbody>{pipelineGroups(rows).map((g) => <React.Fragment key={g.key}>{g.rows.map((r, i) => <tr key={i} data-recon={r.interface}>
             <td style={{ padding: "4px 8px", fontFamily: MONO, color: th.text }}>{r.interface}</td>
             <td style={{ padding: "4px 8px", fontWeight: 700, color: tone(r.status) }}>{r.status || ""}</td>
-            {["promised", "loaded", "staged", "held", "passed", "merged", "landed"].map((k) => <td key={k} style={{ padding: "4px 8px", fontFamily: MONO, color: k === "held" && r.held ? RED : th.text }}>{n(r[k])}</td>)}
+            {[...FILE_STAGES, ...PIPE_STAGES].map((k) => <td key={k} style={{ padding: "4px 8px", fontFamily: MONO, color: k === "held" && g.outbound && r.held ? RED : th.text }}>{g.outbound || FILE_STAGES.includes(k) ? n(r[k]) : ""}</td>)}
             <td style={{ padding: "4px 8px", fontFamily: MONO, color: r.load_gap ? RED : th.sub }}>{n(r.load_gap)}</td>
-          </tr>)}</tbody>
+          </tr>)}
+          {g.whole && <tr data-recon-whole={g.key} style={{ fontWeight: 700, borderTop: `1px solid ${th.border}` }}>
+            <td colSpan={4} style={{ padding: "4px 8px", color: th.sub }}>whole pipeline{mergedNote(g.whole) ? ` · ${mergedNote(g.whole)}` : ""}</td>
+            {PIPE_STAGES.map((k) => <td key={k} style={{ padding: "4px 8px", fontFamily: MONO, color: k === "held" && g.whole.held ? RED : k === "merged" && mergedNote(g.whole) ? "#b8800f" : th.text }}>{n(g.whole[k])}</td>)}<td />
+          </tr>}</React.Fragment>)}</tbody>
         </table>)}
       {exc.length > 0 && (
         <table data-exceptions style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, marginTop: 10 }}>

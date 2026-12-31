@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Integration360Console from "../src/Integration360Console.jsx";
 import Integration360TimeTravel, { versionsOf, changeFeed } from "../src/Integration360TimeTravel.jsx";
+import { pipelineGroups } from "../src/Integration360Reconcile.jsx";
 import { businessDates, reconcilePeriod, syntheticHistory, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur } from "../src/integration360History.js";
 import { PIPELINES } from "../src/hubPipelines.js";
 import { withLiveDags, mergeLive } from "../src/integration360Api.js";
@@ -208,7 +209,7 @@ const recView = renderToStaticMarkup(<Integration360Console t={t} initial={{ tod
 const recVisual = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", period: "day" }, history: liveHist, live: { dags: {} }, reconcile: recAll, recon: reconFix, rules: rulesFix }} />);
 ok(/data-reconcile-visual/.test(recVisual) && /data-reconcile-view="visual"/.test(recVisual) && !/data-reconcile-date=/.test(recVisual) && /data-reconcile-view="table"/.test(recView) && !/data-reconcile-visual/.test(recView), "Reconcile opens as a picture and switches to the table");
 ok(/data-reconcile-filters/.test(recVisual) && /data-filter-pipe="swp_cash_processing"/.test(recVisual) && /data-filter-only/.test(recVisual) && /data-reconcile-filters/.test(recView), "both views carry the pipeline and gaps-only filters");
-ok(/data-recon-flow/.test(recVisual) && /data-flow-row="RECCASHACTIVITIES"/.test(recVisual) && /data-flow-row="EOD_POSITIONS"/.test(recVisual) && /2 arrived · 1 with a gap/.test(recVisual) && (recVisual.match(/data-flow-stage="/g) || []).length === 14, "the flow section draws every interface through the seven stages");
+ok(/data-recon-flow/.test(recVisual) && /data-flow-row="RECCASHACTIVITIES"/.test(recVisual) && /data-flow-row="EOD_POSITIONS"/.test(recVisual) && /2 arrived · 1 with a gap/.test(recVisual) && (recVisual.match(/data-flow-stage="/g) || []).length === 9 && /data-flow-whole="file-pos"/.test(recVisual) && !/data-flow-whole="file-cash"/.test(recVisual), "each file shows promised and loaded; staged to landed show once for the pipeline");
 ok(/data-flow-row="RECCASHACTIVITIES"[\s\S]*?data-flow-stage="loaded" data-flow-drop="1"/.test(recVisual) && /gap 15,204/.test(recVisual) && /QUARANTINED/.test(recVisual), "a drop between stages is drawn as such, with the gap and the registry status");
 ok(/data-recon-rulesbar/.test(recVisual) && /data-rules-pipe-bar="swp_cash_processing"/.test(recVisual) && /data-verdict-bar/.test(recVisual) && /data-rules-model="stg_cash_activity" data-rules-worst="held"/.test(recVisual) && /no dbt manifest read for this pipeline yet/.test(recVisual) && !/data-rules-open=/.test(recVisual), "the rules are a bar of verdicts per pipeline with a chip per model, closed until clicked");
 {
@@ -229,10 +230,20 @@ ok(/data-recon-rulesbar/.test(recVisual) && /data-rules-pipe-bar="swp_cash_proce
   const none = page({ end: "2026-11-27" }, sharedHist, absent);
   ok(/data-flow-empty/.test(none) && /data-flow-waiting="2"/.test(none) && /data-flow-last="2026-11-26"/.test(none) && !/data-flow-row=/.test(none) && !/all reconciled/.test(none), "NOT ARRIVED rows are waiting, never counted as arrived or reconciled");
   const some = page({ end: "2026-11-27" }, sharedHist, { ...absent, rows: [{ ...absent.rows[0], status: "ARCHIVED", promised: 5, loaded: 5, load_gap: 0, ok: true }, absent.rows[1]] });
-  ok(/1 arrived · all reconciled · 1 not yet/.test(some) && (some.match(/data-flow-row="/g) || []).length === 1, "a half-arrived date splits what came from what has not");
+  ok(/1 arrived · every file loaded in full · 1 not yet/.test(some) && (some.match(/data-flow-row="/g) || []).length === 1, "a half-arrived date splits what came from what has not");
   ok(/The flow for 2026-11-26/.test(page({}, sharedHist, absent)) && /The flow for 2026-11-27/.test(none), "Reconcile opens on the last date with files; a date in the address wins");
   const pending = { dags: { ...sharedHist.dags, "file-pos": [{ business_date: "2026-11-27", status: "amber", completeness: "pending" }] } };
   ok(/The flow for 2026-11-26/.test(page({}, pending, absent)), "a date still waiting for all its files is not a date with files");
+  // the service repeats the pipeline's staged-to-landed counts on every file: they are drawn once, and never as a file's drop
+  const f = (i, rows) => ({ pipeline_id: "file-pos", dag_id: "bbh_file_ingestion", interface: i, status: "ARCHIVED", promised: rows, loaded: rows, staged: 38, held: 0, passed: 38, merged: 33, landed: null, target_total: null, load_gap: 0, ok: true });
+  const five = { business_date: "2026-11-26", rows: [f("EODCHANGEDPOSITIONS", 348), f("EODPOSITIONSSUPPLEMENTAL", 440), f("EODPOSVALAGGR", 21), f("EOD_POSITIONS", 38), f("FXFORWARD", 0)] };
+  const day = page({ end: "2026-11-26" }, sharedHist, five), table = page({ end: "2026-11-26", rv: "table" }, sharedHist, five);
+  const times = (h, re) => (h.match(re) || []).length;
+  ok(times(day, /data-flow-row="/g) === 5 && times(day, /data-flow-stage="staged"/g) === 1 && times(day, /data-flow-stage="loaded"/g) === 5 && !/data-flow-drop/.test(day) && times(day, /data-flow-verdict=/g) === 1, "five files, one set of pipeline counts, one verdict, no false drop");
+  ok(/data-flow-stage="merged" data-flow-below="1"/.test(day) && /merged is 5 below passed: check each stage 2 table/.test(day) && /landed: not read/.test(day), "merged below passed is amber with the reason");
+  ok(times(table, />38</g) === 4 && times(table, />33</g) === 1 && times(table, /data-recon-whole="file-pos"/g) === 1, "the table has the pipeline's counts on one row");
+  const out = pipelineGroups([{ pipeline_id: "o", interface: "S1", held: 2, passed: 5 }, { pipeline_id: "o", interface: "S2", held: 0, passed: 9 }], [{ id: "o", channel: "outbound" }]);
+  ok(out.length === 1 && out[0].outbound && out[0].whole === null, "an outbound submission keeps its own counts");
   // a week or a month: a row per business date instead of one date's flow
   const pp = (o) => ({ pipeline_id: "file-pos", dag_id: "bbh_file_ingestion", pipeline: "End-of-day positions", state: "ok", expected: 2, arrived: 2, promised: 1000, loaded: 1000, staged: 1000, held: 0, landed: 990, gaps: [], waiting: [], ...o });
   const sumFix = { from: "2026-11-01", to: "2026-11-27", landed_mode: "on_or_after", unreadable: ["POSITION_SUMMARY"], dates: [

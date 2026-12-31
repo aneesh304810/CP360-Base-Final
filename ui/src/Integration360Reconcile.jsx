@@ -62,6 +62,28 @@ export function reconcileRows(corrections, hist, pipelines = PIPELINES) {
   return { rows, summary };
 }
 
+/** The rows of a date per pipeline. Promised and loaded are counted per file; staged to landed are counted once for the whole
+ * pipeline, and the service repeats them on each of its files. So they are drawn once, in `whole`, never beside a file's own
+ * count. An outbound row is a submission with its own counts, and keeps them (whole is null). */
+export const FILE_STAGES = ["promised", "loaded"];
+export const PIPE_STAGES = ["staged", "held", "passed", "merged", "landed"];
+export function pipelineGroups(rows, pipelines = PIPELINES) {
+  const by = new Map();
+  (rows || []).forEach((r) => {
+    const p = resolvePipe(r, pipelines); const key = r.pipeline_id || (p && p.id) || r.dag_id || "";
+    if (!by.has(key)) by.set(key, { key, pipeline: p, rows: [] });
+    by.get(key).rows.push(r);
+  });
+  return [...by.values()].map((g) => {
+    const outbound = !!g.pipeline && g.pipeline.channel === "outbound";
+    const first = (k) => { const r = g.rows.find((x) => x[k] != null); return r ? r[k] : null; };
+    const whole = outbound ? null : Object.fromEntries([...PIPE_STAGES, "target_total"].map((k) => [k, first(k)]));
+    return { ...g, outbound, whole: whole && PIPE_STAGES.some((k) => whole[k] != null) ? whole : null };
+  });
+}
+/** Merged is added up over the pipeline's stage 2 tables, so below passed is a thing to check, not proof of lost rows. */
+export const mergedNote = (w) => (w && w.merged != null && w.passed != null && Number(w.merged) < Number(w.passed) ? `merged is ${n(w.passed - w.merged)} below passed: check each stage 2 table` : "");
+
 /** The whole reconciliation for one business date, every pipeline: the counts carried through the stages, the three answers of the
  * verdict, the checks that fail and the rows held. recon: the service's /recon rows for the date; hist: the console's history. */
 export function ReconciliationForDate({ th, date, recon, hist, pipelines = PIPELINES, onOpen }) {
@@ -85,14 +107,22 @@ export function ReconciliationForDate({ th, date, recon, hist, pipelines = PIPEL
       {rows.length > 0 ? (
         <table data-reconcile-counts style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
           {head(["Pipeline", "Interface", "Status", "Promised", "Loaded", "Staged", "Held", "Passed", "Merged", "Landed", "Target total", "Gap"])}
-          <tbody>{rows.map((r, i) => { const p = resolvePipe(r, pipelines); return (
-            <tr key={i} data-recon-interface={r.interface} style={{ background: r.ok === false ? "#fff6f6" : "transparent" }}>
-              <td style={cell}>{p ? <span role="link" tabIndex={0} onClick={() => onOpen && onOpen(p.id, date)} style={{ color: BLUE, cursor: "pointer" }}>{p.name}</span> : <span style={{ fontFamily: MONO, color: th.sub }}>{r.dag_id}</span>}</td>
-              <td style={{ ...cell, fontFamily: MONO, color: th.text }}>{r.interface}</td>
-              <td style={{ ...cell, fontWeight: 700, color: tone(r.status) }}>{r.status || ""}</td>
-              {["promised", "loaded", "staged", "held", "passed", "merged", "landed", "target_total"].map((k) => <td key={k} style={{ ...cell, fontFamily: MONO, color: k === "held" && r.held ? RED : th.text }}>{n(r[k])}</td>)}
-              <td style={{ ...cell, fontFamily: MONO, fontWeight: 700, color: r.load_gap ? RED : th.sub }}>{n(r.load_gap)}</td>
-            </tr>); })}</tbody>
+          <tbody>{pipelineGroups(rows, pipelines).map((g) => { const p = g.pipeline; const name = p ? <span role="link" tabIndex={0} onClick={() => onOpen && onOpen(p.id, date)} style={{ color: BLUE, cursor: "pointer" }}>{p.name}</span> : <span style={{ fontFamily: MONO, color: th.sub }}>{g.rows[0].dag_id}</span>; const note = mergedNote(g.whole);
+            const num = (k, v) => <td key={k} title={k === "merged" && note ? note : undefined} style={{ ...cell, fontFamily: MONO, color: k === "held" && v ? RED : k === "merged" && note ? "#b8800f" : th.text }}>{n(v)}</td>; return (
+            <React.Fragment key={g.key}>
+              {g.rows.map((r, i) => (
+                <tr key={i} data-recon-interface={r.interface} style={{ background: r.ok === false ? "#fff6f6" : "transparent" }}>
+                  <td style={cell}>{name}</td>
+                  <td style={{ ...cell, fontFamily: MONO, color: th.text }}>{r.interface}</td>
+                  <td style={{ ...cell, fontWeight: 700, color: tone(r.status) }}>{r.status || ""}</td>
+                  {[...FILE_STAGES, ...PIPE_STAGES, "target_total"].map((k) => num(k, g.outbound || FILE_STAGES.includes(k) ? r[k] : null))}
+                  <td style={{ ...cell, fontFamily: MONO, fontWeight: 700, color: r.load_gap ? RED : th.sub }}>{n(r.load_gap)}</td>
+                </tr>))}
+              {g.whole && <tr data-recon-whole={g.key} style={{ borderBottom: `1px solid ${th.border}`, fontWeight: 700 }}>
+                <td style={cell}>{name}</td><td style={{ ...cell, color: th.sub }} colSpan={4}>whole pipeline{note ? ` · ${note}` : ""}</td>
+                {[...PIPE_STAGES, "target_total"].map((k) => num(k, g.whole[k]))}<td />
+              </tr>}
+            </React.Fragment>); })}</tbody>
         </table>) : (recon && !recon.error ? <div style={{ fontSize: 11.5, color: th.sub }}>no registry row for any pipeline on this date: the files have not arrived, or the control connection is not configured</div> : null)}
       <div style={{ fontSize: 10.5, fontWeight: 800, color: th.sub, textTransform: "uppercase", letterSpacing: 0.4, marginTop: 12 }}>Correctness, per pipeline</div>
       {judged.length ? (
@@ -168,25 +198,26 @@ const VERDICT_ORDER = ["held", "failing", "warned", "required", "unguarded", "pr
 const VERDICT_C = { held: RED, failing: "#e4576b", warned: "#e0a13d", required: "#f0c674", unguarded: "#8fa3b5", proven: TEAL };
 const dayList = (end, days) => { const out = []; const d = new Date(`${end}T00:00:00Z`); for (let i = days - 1; i >= 0; i--) { const x = new Date(d.getTime() - i * 86400000); out.push(x.toISOString().slice(0, 10)); } return out; };
 
-/** The flow of one interface through the stages for the date, as bars: promised, loaded, staged, held, passed, merged, landed.
- * A bar lower than the one before it is a drop, drawn red; held is red whenever it is above zero. */
-function FlowStrip({ th, r }) {
-  const max = Math.max(1, ...STAGES.map((k) => Number(r[k]) || 0));
-  const W = 700, H = 46, cw = W / STAGES.length, bh = 26;
+/** Counts through some of the stages, as bars. Loaded below promised is a drop, drawn red; held is red whenever it is above
+ * zero; merged below passed is amber. Staged is not held against loaded: one model reads some of the pipeline's files. */
+function FlowStrip({ th, r, stages = STAGES, label }) {
+  const max = Math.max(1, ...stages.map((k) => Number(r[k]) || 0));
+  const cw = 100, W = cw * stages.length, H = 46, bh = 26;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} style={{ display: "block" }} role="img" aria-label={`${r.interface}: the rows through the stages`}>
-      {STAGES.map((k, i) => {
-        const v = r[k] == null ? null : Number(r[k]); const prev = i ? Number(r[STAGES[i - 1]] || 0) : null;
+    <svg viewBox={`0 0 ${W} ${H}`} width={`${(stages.length / STAGES.length) * 100}%`} height={H} preserveAspectRatio="xMinYMid meet" style={{ display: "block" }} role="img" aria-label={`${label || r.interface}: the rows through the stages`}>
+      {stages.map((k, i) => {
+        const v = r[k] == null ? null : Number(r[k]);
         const h = v == null ? 0 : Math.max(v > 0 ? 2 : 0, (v / max) * bh);
-        const drop = k === "held" ? v > 0 : v != null && prev != null && i > 0 && STAGES[i - 1] !== "held" && v < prev;
-        const c = drop ? RED : STAGE_C[k];
+        const drop = k === "held" ? v > 0 : k === "loaded" && v != null && r.promised != null && v < Number(r.promised);
+        const below = k === "merged" ? mergedNote(r) : "";
+        const c = drop ? RED : below ? "#b8800f" : STAGE_C[k];
         return (
-          <g key={k} data-flow-stage={k} data-flow-drop={drop ? "1" : undefined}>
+          <g key={k} data-flow-stage={k} data-flow-drop={drop ? "1" : undefined} data-flow-below={below ? "1" : undefined}>
             <rect x={i * cw + 6} y={2} width={cw - 12} height={bh} rx="3" fill={th.border} opacity="0.35" />
             {v != null && <rect x={i * cw + 6} y={2 + bh - h} width={cw - 12} height={h} rx="3" fill={c} opacity={k === "held" && !v ? 0.3 : 0.9} />}
             <text x={i * cw + cw / 2} y={2 + bh / 2 + 4} fontSize="10" fontWeight="700" textAnchor="middle" fill={v != null && h > 14 ? "#fff" : (drop ? RED : th.text)} style={{ fontFamily: MONO }}>{v == null ? "·" : n(v)}</text>
             <text x={i * cw + cw / 2} y={H - 3} fontSize="8.5" textAnchor="middle" fill={th.sub} letterSpacing="0.4">{k.toUpperCase()}</text>
-            <title>{`${k}: ${v == null ? "not read" : n(v)}${drop ? " · a drop against the stage before" : ""}`}</title>
+            <title>{`${k}: ${v == null ? "not read" : n(v)}${drop && k === "loaded" ? " · below promised" : ""}${below ? ` · ${below}` : ""}`}</title>
           </g>);
       })}
     </svg>);
@@ -221,11 +252,11 @@ export function ReconcileVisual({ correctionsOnly, th, date, days, recon, rules,
       {body}
     </div>);
   const gaps = rows.filter((r) => r.ok === false).length;
-  const flowSub = allRows.length === 0 ? "" : rows.length === 0 ? `none of the ${allRows.length} interfaces has arrived yet` : `${rows.length} arrived${gaps ? ` · ${gaps} with a gap` : " · all reconciled"}${waiting.length ? ` · ${waiting.length} not yet` : ""}`;
+  const flowSub = allRows.length === 0 ? "" : rows.length === 0 ? `none of the ${allRows.length} interfaces has arrived yet` : `${rows.length} arrived${gaps ? ` · ${gaps} with a gap` : " · every file loaded in full"}${waiting.length ? ` · ${waiting.length} not yet` : ""}`;
   const chip = (v, k) => <span key={k} data-rule-verdict={v} style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 6, background: `${VERDICT_C[v] || th.border}33`, color: v === "proven" ? TEAL : v === "unguarded" ? "#5c7c94" : v === "held" || v === "failing" ? RED : "#b8800f", whiteSpace: "nowrap" }}>{VERDICT[v] ? VERDICT[v][0] : v}</span>;
   return (
     <div data-reconcile-visual>
-      {!correctionsOnly && sec("data-recon-flow", `The flow for ${date}`, `one business date, not the ${days}-day window; each interface's rows through the stages, promised to landed; a red bar is a drop against the stage before, or rows held${flowSub ? ` · ${flowSub}` : ""}`, gaps ? RED : rows.length ? TEAL : "#b8800f",
+      {!correctionsOnly && sec("data-recon-flow", `The flow for ${date}`, `one business date, not the ${days}-day window; promised and loaded per file, then staged to landed once for the whole pipeline; red is a file loaded short, or rows held${flowSub ? ` · ${flowSub}` : ""}`, gaps ? RED : rows.length ? TEAL : "#b8800f",
         allRows.length ? (
           <div style={{ display: "grid", gap: 6 }}>
             {!rows.length && (
@@ -233,26 +264,32 @@ export function ReconcileVisual({ correctionsOnly, th, date, days, recon, rules,
                 <b>Nothing has arrived for {date} yet.</b> <span style={{ color: th.sub }}>The files land overnight; the flow fills in as the loader picks them up.</span>
                 {lastWithFiles && onDate && <> <button type="button" data-flow-last={lastWithFiles} onClick={() => onDate(lastWithFiles)} style={{ font: "inherit", fontSize: 11.5, fontWeight: 700, marginLeft: 6, padding: "2px 9px", border: `1px solid ${th.border}`, borderRadius: 6, background: th.panel, color: BLUE, cursor: "pointer" }}>show the last date with files · {lastWithFiles} ▸</button></>}
               </div>)}
-            {rows.map((r, i) => { const p = pipeOf(r); const v = verdictOf(r); const st = v ? (STATUS[v.status] || STATUS.none) : null; const c = v ? word(v.completeness, ["complete"]) : null, tm = v ? word(v.timeliness, ["on_time", "on time"]) : null, co = v ? word(v.correctness, ["passing", "clean"]) : null; return (
-              <div key={i} data-flow-row={r.interface} style={{ display: "grid", gridTemplateColumns: "190px 1fr 210px", gap: 12, alignItems: "center", padding: "4px 0", borderTop: i ? `1px solid ${th.border}` : "none", background: r.ok === false ? "#fff6f6" : "transparent" }}>
-                <div>
-                  <div role="link" tabIndex={0} onClick={() => onOpen && p && onOpen(p.id, date)} style={{ fontSize: 11.5, fontWeight: 700, color: p ? BLUE : th.text, cursor: p ? "pointer" : "default" }}>{p ? p.name : r.pipeline_id || r.dag_id}</div>
-                  <div style={{ fontFamily: MONO, fontSize: 10.5, color: th.sub }}>{r.interface} · <span style={{ fontWeight: 700, color: /QUARANTINED|FAILED/.test(String(r.status || "")) ? RED : /ARCHIVED|ACCEPTED/.test(String(r.status || "")) ? TEAL : th.sub }}>{r.status || "not arrived"}</span></div>
-                  {r.load_gap ? <div style={{ fontSize: 10.5, fontWeight: 700, color: RED }}>gap {n(r.load_gap)}</div> : null}
-                </div>
-                <FlowStrip th={th} r={r} />
-                <div style={{ fontSize: 10.5, display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+            {pipelineGroups(rows, pipelines).map((g, gi) => { const p = g.pipeline; const v = verdictOf(g.rows[0]); const st = v ? (STATUS[v.status] || STATUS.none) : null; const c = v ? word(v.completeness, ["complete"]) : null, tm = v ? word(v.timeliness, ["on_time", "on time"]) : null, co = v ? word(v.correctness, ["passing", "clean"]) : null; const note = mergedNote(g.whole);
+              const line = { display: "grid", gridTemplateColumns: "210px 1fr", gap: 12, alignItems: "center", padding: "3px 0" }; return (
+              <div key={g.key} data-flow-pipe={g.key} style={{ borderTop: gi ? `1px solid ${th.border}` : "none", padding: "6px 0" }}>
+                <div style={{ fontSize: 10.5, display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginBottom: 2 }}>
+                  <span role="link" tabIndex={0} onClick={() => onOpen && p && onOpen(p.id, date)} style={{ fontSize: 12, fontWeight: 700, marginRight: 6, color: p ? BLUE : th.text, cursor: p ? "pointer" : "default" }}>{p ? p.name : g.key}</span>
                   {st ? <span data-flow-verdict={v.status} style={{ fontWeight: 800, color: st[1] }}>{st[0]}</span> : <span style={{ color: th.sub }}>no verdict yet</span>}
                   {v && [["complete", c], ["on time", tm], ["correct", co]].map(([l, w]) => <span key={l} style={{ padding: "0 6px", borderRadius: 5, background: `${w[1]}1f`, color: w[1], fontWeight: 700 }}>{l}: {w[0]}</span>)}
                   {v && v.failing_checks ? <span style={{ color: RED, fontWeight: 700 }}>{v.failing_checks} failing check{v.failing_checks === 1 ? "" : "s"}</span> : null}
                 </div>
+                {g.rows.map((r, i) => (
+                  <div key={i} data-flow-row={r.interface} style={{ ...line, background: r.ok === false ? "#fff6f6" : "transparent" }}>
+                    <div style={{ fontFamily: MONO, fontSize: 10.5, color: th.sub, overflowWrap: "anywhere" }}>{r.interface} · <span style={{ fontWeight: 700, color: /QUARANTINED|FAILED/.test(String(r.status || "")) ? RED : /ARCHIVED|ACCEPTED/.test(String(r.status || "")) ? TEAL : th.sub }}>{r.status || "not arrived"}</span>{r.load_gap ? <span style={{ fontWeight: 700, color: RED }}> gap {n(r.load_gap)}</span> : null}</div>
+                    <FlowStrip th={th} r={r} stages={g.outbound ? STAGES : FILE_STAGES} />
+                  </div>))}
+                {g.whole ? (
+                  <div data-flow-whole={g.key} style={line}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: th.text }}>whole pipeline{note ? <div style={{ color: "#b8800f" }}>{note}</div> : null}</div>
+                    <FlowStrip th={th} r={g.whole} stages={PIPE_STAGES} label={p ? p.name : g.key} />
+                  </div>) : g.outbound ? null : <div style={{ fontSize: 10.5, color: th.sub }}>no staging, stage 2 or target count for this pipeline</div>}
               </div>); })}
             {waiting.length > 0 && (
               <div data-flow-waiting={waiting.length} style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center", fontSize: 10.5, color: th.sub, paddingTop: 6, borderTop: rows.length ? `1px solid ${th.border}` : "none" }}>
                 <b style={{ color: th.text, marginRight: 4 }}>{waiting.length} not arrived yet</b>
                 {waiting.map((r) => { const p = pipeOf(r); return <span key={r.interface} data-flow-wait={r.interface} title={p ? p.name : r.dag_id} style={{ fontFamily: MONO, fontSize: 10, padding: "1px 7px", borderRadius: 5, border: `1px solid ${th.border}`, color: th.sub }}>{r.interface}</span>; })}
               </div>)}
-            <div style={{ fontSize: 10.5, color: th.sub, marginTop: 4 }}>Promised is the trailer count. Held rows stay in Stage 2 with their DQ flag and never land. Merged and landed come from Stage 2 and the target for the date.</div>
+            <div style={{ fontSize: 10.5, color: th.sub, marginTop: 4 }}>Promised is the trailer count. Staged to landed count the pipeline's tables, not one file, so they need not match a file's rows. Held rows stay in Stage 2 with their DQ flag and never land. Merged and landed come from Stage 2 and the target for the date.</div>
           </div>) : <div style={{ fontSize: 11.5, color: th.sub }}>{recon && recon.error ? recon.error : !recon ? "reading the registry, stage 2 and the target…" : only ? "no interface with a gap" : "no registry row for any pipeline on this date: the files have not arrived, or the control connection is not configured"}</div>)}
 
       {!correctionsOnly && sec("data-recon-rulesbar", `The transformation rules for ${date}`, "per pipeline, every derived column's rule as a verdict: held or failing in red, warned or required in amber, proven in teal, unguarded grey · click a model to read its rules", pipes.some((p) => (p.summary || {}).held || (p.summary || {}).failing) ? RED : TEAL,
