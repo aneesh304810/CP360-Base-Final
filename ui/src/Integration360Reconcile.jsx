@@ -77,12 +77,21 @@ export function pipelineGroups(rows, pipelines = PIPELINES) {
   return [...by.values()].map((g) => {
     const outbound = !!g.pipeline && g.pipeline.channel === "outbound";
     const first = (k) => { const r = g.rows.find((x) => x[k] != null); return r ? r[k] : null; };
-    const whole = outbound ? null : Object.fromEntries([...PIPE_STAGES, "target_total"].map((k) => [k, first(k)]));
+    const whole = outbound ? null : Object.fromEntries([...PIPE_STAGES, "target_total", "downstream"].map((k) => [k, first(k)]));
     return { ...g, outbound, whole: whole && PIPE_STAGES.some((k) => whole[k] != null) ? whole : null };
   });
 }
-/** Merged is added up over the pipeline's stage 2 tables, so below passed is a thing to check, not proof of lost rows. */
-export const mergedNote = (w) => (w && w.merged != null && w.passed != null && Number(w.merged) < Number(w.passed) ? `merged is ${n(w.passed - w.merged)} below passed: check each stage 2 table` : "");
+/** What the service found between staging and the target, for one stage or all: rows not merged, nothing landed. The service
+ * compares table by table; the merged count on the page is a sum over tables, so it is never judged here. */
+export const reachNote = (w, stage) => (((w && w.downstream) || {}).issues || []).filter((i) => !stage || i.stage === stage).map((i) => i.text).join("; ");
+const unread = (w) => (((w && w.downstream) || {}).unchecked || []);
+/** The verdict with that finding applied: a date judged before the rows were found missing does not stay "reconciled". */
+const withReach = (v, w) => (v && v.status === "green" && reachNote(w) ? { ...v, status: "amber", correctness: "warning" } : v);
+/** "landed not checked", when a table could not be read: the verdict stands on the rest. */
+function Unchecked({ th, w }) {
+  const list = unread(w); if (!list.length) return null;
+  return <span data-unchecked={list.length} title={`could not be read: ${list.map((x) => x.table).join(", ")}`} style={{ padding: "0 6px", borderRadius: 5, border: `1px dashed ${th.border}`, color: "#b8800f", fontWeight: 700 }}>{[...new Set(list.map((x) => x.stage))].join(" and ")} not checked</span>;
+}
 
 /** The whole reconciliation for one business date, every pipeline: the counts carried through the stages, the three answers of the
  * verdict, the checks that fail and the rows held. recon: the service's /recon rows for the date; hist: the console's history. */
@@ -95,6 +104,7 @@ export function ReconciliationForDate({ th, date, recon, hist, pipelines = PIPEL
   const word = (v, good) => (!v || v === "unknown" ? ["unknown", th.sub] : good.includes(v) ? [v, TEAL] : v === "pending" || v === "warning" || v === "held" ? [v, "#b8800f"] : [v, RED]);
   const judged = pipelines.filter((p) => p.dag_id).map((p) => { const r = ((hist && hist[p.id]) || []).find((x) => x.business_date === date); return { p, r }; }).filter((x) => x.r && x.r.status !== "none" && !x.r.illustrative);
   const gaps = rows.filter((r) => r.ok === false).length;
+  const groups = pipelineGroups(rows, pipelines);
   return (
     <div data-reconcile-date={date} style={{ marginTop: 12, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${gaps ? RED : TEAL}`, borderRadius: 10, padding: "10px 14px 12px" }}>
       <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}>
@@ -107,8 +117,8 @@ export function ReconciliationForDate({ th, date, recon, hist, pipelines = PIPEL
       {rows.length > 0 ? (
         <table data-reconcile-counts style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
           {head(["Pipeline", "Interface", "Status", "Promised", "Loaded", "Staged", "Held", "Passed", "Merged", "Landed", "Target total", "Gap"])}
-          <tbody>{pipelineGroups(rows, pipelines).map((g) => { const p = g.pipeline; const name = p ? <span role="link" tabIndex={0} onClick={() => onOpen && onOpen(p.id, date)} style={{ color: BLUE, cursor: "pointer" }}>{p.name}</span> : <span style={{ fontFamily: MONO, color: th.sub }}>{g.rows[0].dag_id}</span>; const note = mergedNote(g.whole);
-            const num = (k, v) => <td key={k} title={k === "merged" && note ? note : undefined} style={{ ...cell, fontFamily: MONO, color: k === "held" && v ? RED : k === "merged" && note ? "#b8800f" : th.text }}>{n(v)}</td>; return (
+          <tbody>{groups.map((g) => { const p = g.pipeline; const name = p ? <span role="link" tabIndex={0} onClick={() => onOpen && onOpen(p.id, date)} style={{ color: BLUE, cursor: "pointer" }}>{p.name}</span> : <span style={{ fontFamily: MONO, color: th.sub }}>{g.rows[0].dag_id}</span>; const note = reachNote(g.whole);
+            const num = (k, v) => <td key={k} title={reachNote(g.whole, k) || undefined} style={{ ...cell, fontFamily: MONO, color: k === "held" && v ? RED : v != null && reachNote(g.whole, k) ? "#b8800f" : th.text }}>{n(v)}</td>; return (
             <React.Fragment key={g.key}>
               {g.rows.map((r, i) => (
                 <tr key={i} data-recon-interface={r.interface} style={{ background: r.ok === false ? "#fff6f6" : "transparent" }}>
@@ -128,10 +138,10 @@ export function ReconciliationForDate({ th, date, recon, hist, pipelines = PIPEL
       {judged.length ? (
         <table data-reconcile-correctness style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, marginTop: 4 }}>
           {head(["Pipeline", "Verdict", "Complete", "On time", "Correct", "Failing checks", "Held rows", "Bad records", "Failed task", "Date closed"])}
-          <tbody>{judged.map(({ p, r }) => { const st = STATUS[r.status] || STATUS.none; const c = word(r.completeness, ["complete"]), tm = word(r.timeliness, ["on_time", "on time"]), co = word(r.correctness, ["passing", "clean"]); return (
+          <tbody>{judged.map(({ p, r: seen }) => { const w = (groups.find((g) => g.pipeline && g.pipeline.id === p.id) || {}).whole; const r = withReach(seen, w); const st = STATUS[r.status] || STATUS.none; const c = word(r.completeness, ["complete"]), tm = word(r.timeliness, ["on_time", "on time"]), co = word(r.correctness, ["passing", "clean"]); return (
             <tr key={p.id} data-correctness={p.dag_id}>
               <td style={cell}><span role="link" tabIndex={0} onClick={() => onOpen && onOpen(p.id, date)} style={{ color: BLUE, cursor: "pointer" }}>{p.name}</span></td>
-              <td style={cell}><span style={{ fontWeight: 700, color: st[1] }}>{st[0]}</span></td>
+              <td style={cell}><span data-verdict={r.status} style={{ fontWeight: 700, color: st[1] }}>{st[0]}</span> <Unchecked th={th} w={w} /></td>
               <td style={{ ...cell, fontWeight: 700, color: c[1] }}>{c[0]}</td><td style={{ ...cell, fontWeight: 700, color: tm[1] }}>{tm[0]}</td><td style={{ ...cell, fontWeight: 700, color: co[1] }}>{co[0]}</td>
               <td style={{ ...cell, fontFamily: MONO, color: r.failing_checks ? RED : th.sub }}>{(r.check_names || []).join(", ") || (r.failing_checks ? n(r.failing_checks) : "none")}</td>
               <td style={{ ...cell, fontFamily: MONO, color: r.held_rows ? RED : th.sub }}>{n(r.held_rows || 0)}</td>
@@ -199,7 +209,7 @@ const VERDICT_C = { held: RED, failing: "#e4576b", warned: "#e0a13d", required: 
 const dayList = (end, days) => { const out = []; const d = new Date(`${end}T00:00:00Z`); for (let i = days - 1; i >= 0; i--) { const x = new Date(d.getTime() - i * 86400000); out.push(x.toISOString().slice(0, 10)); } return out; };
 
 /** Counts through some of the stages, as bars. Loaded below promised is a drop, drawn red; held is red whenever it is above
- * zero; merged below passed is amber. Staged is not held against loaded: one model reads some of the pipeline's files. */
+ * zero; rows not merged, or nothing landed, is amber. Staged is not held against loaded: one model reads some of the pipeline's files. */
 function FlowStrip({ th, r, stages = STAGES, label }) {
   const max = Math.max(1, ...stages.map((k) => Number(r[k]) || 0));
   const cw = 100, W = cw * stages.length, H = 46, bh = 26;
@@ -209,7 +219,7 @@ function FlowStrip({ th, r, stages = STAGES, label }) {
         const v = r[k] == null ? null : Number(r[k]);
         const h = v == null ? 0 : Math.max(v > 0 ? 2 : 0, (v / max) * bh);
         const drop = k === "held" ? v > 0 : k === "loaded" && v != null && r.promised != null && v < Number(r.promised);
-        const below = k === "merged" ? mergedNote(r) : "";
+        const below = k === "merged" || k === "landed" ? reachNote(r, k) : "";
         const c = drop ? RED : below ? "#b8800f" : STAGE_C[k];
         return (
           <g key={k} data-flow-stage={k} data-flow-drop={drop ? "1" : undefined} data-flow-below={below ? "1" : undefined}>
@@ -256,7 +266,7 @@ export function ReconcileVisual({ correctionsOnly, th, date, days, recon, rules,
   const chip = (v, k) => <span key={k} data-rule-verdict={v} style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 6, background: `${VERDICT_C[v] || th.border}33`, color: v === "proven" ? TEAL : v === "unguarded" ? "#5c7c94" : v === "held" || v === "failing" ? RED : "#b8800f", whiteSpace: "nowrap" }}>{VERDICT[v] ? VERDICT[v][0] : v}</span>;
   return (
     <div data-reconcile-visual>
-      {!correctionsOnly && sec("data-recon-flow", `The flow for ${date}`, `one business date, not the ${days}-day window; promised and loaded per file, then staged to landed once for the whole pipeline; red is a file loaded short, or rows held${flowSub ? ` · ${flowSub}` : ""}`, gaps ? RED : rows.length ? TEAL : "#b8800f",
+      {!correctionsOnly && sec("data-recon-flow", `The flow for ${date}`, `one business date, not the ${days}-day window; promised and loaded per file, then staged to landed once for the whole pipeline; red is a file loaded short, or rows held; amber is rows not merged, or nothing landed${flowSub ? ` · ${flowSub}` : ""}`, gaps ? RED : rows.length ? TEAL : "#b8800f",
         allRows.length ? (
           <div style={{ display: "grid", gap: 6 }}>
             {!rows.length && (
@@ -264,7 +274,7 @@ export function ReconcileVisual({ correctionsOnly, th, date, days, recon, rules,
                 <b>Nothing has arrived for {date} yet.</b> <span style={{ color: th.sub }}>The files land overnight; the flow fills in as the loader picks them up.</span>
                 {lastWithFiles && onDate && <> <button type="button" data-flow-last={lastWithFiles} onClick={() => onDate(lastWithFiles)} style={{ font: "inherit", fontSize: 11.5, fontWeight: 700, marginLeft: 6, padding: "2px 9px", border: `1px solid ${th.border}`, borderRadius: 6, background: th.panel, color: BLUE, cursor: "pointer" }}>show the last date with files · {lastWithFiles} ▸</button></>}
               </div>)}
-            {pipelineGroups(rows, pipelines).map((g, gi) => { const p = g.pipeline; const v = verdictOf(g.rows[0]); const st = v ? (STATUS[v.status] || STATUS.none) : null; const c = v ? word(v.completeness, ["complete"]) : null, tm = v ? word(v.timeliness, ["on_time", "on time"]) : null, co = v ? word(v.correctness, ["passing", "clean"]) : null; const note = mergedNote(g.whole);
+            {pipelineGroups(rows, pipelines).map((g, gi) => { const p = g.pipeline; const v = withReach(verdictOf(g.rows[0]), g.whole); const st = v ? (STATUS[v.status] || STATUS.none) : null; const c = v ? word(v.completeness, ["complete"]) : null, tm = v ? word(v.timeliness, ["on_time", "on time"]) : null, co = v ? word(v.correctness, ["passing", "clean"]) : null; const note = reachNote(g.whole);
               const line = { display: "grid", gridTemplateColumns: "210px 1fr", gap: 12, alignItems: "center", padding: "3px 0" }; return (
               <div key={g.key} data-flow-pipe={g.key} style={{ borderTop: gi ? `1px solid ${th.border}` : "none", padding: "6px 0" }}>
                 <div style={{ fontSize: 10.5, display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginBottom: 2 }}>
@@ -272,6 +282,7 @@ export function ReconcileVisual({ correctionsOnly, th, date, days, recon, rules,
                   {st ? <span data-flow-verdict={v.status} style={{ fontWeight: 800, color: st[1] }}>{st[0]}</span> : <span style={{ color: th.sub }}>no verdict yet</span>}
                   {v && [["complete", c], ["on time", tm], ["correct", co]].map(([l, w]) => <span key={l} style={{ padding: "0 6px", borderRadius: 5, background: `${w[1]}1f`, color: w[1], fontWeight: 700 }}>{l}: {w[0]}</span>)}
                   {v && v.failing_checks ? <span style={{ color: RED, fontWeight: 700 }}>{v.failing_checks} failing check{v.failing_checks === 1 ? "" : "s"}</span> : null}
+                  <Unchecked th={th} w={g.whole} />
                 </div>
                 {g.rows.map((r, i) => (
                   <div key={i} data-flow-row={r.interface} style={{ ...line, background: r.ok === false ? "#fff6f6" : "transparent" }}>
@@ -371,8 +382,8 @@ export function ReconcileVisual({ correctionsOnly, th, date, days, recon, rules,
     </div>);
 }
 
-const PERIOD_STATE = { ok: ["reconciled", TEAL], held: ["rows held", "#b8800f"], waiting: ["waiting for files", "#5c7c94"], gap: ["needs a look", RED] };
-const STATE_RANK = ["ok", "held", "waiting", "gap"];
+const PERIOD_STATE = { ok: ["reconciled", TEAL], held: ["rows held", "#b8800f"], short: ["rows did not arrive", "#b8800f"], waiting: ["waiting for files", "#5c7c94"], gap: ["needs a look", RED] };
+const STATE_RANK = ["ok", "held", "short", "waiting", "gap"];
 const total = (list, k) => { const v = list.map((r) => r[k]).filter((x) => x != null); return v.length ? v.reduce((a, x) => a + Number(x), 0) : null; };
 const gapText = (g) => (g.kind === "missing" ? `${g.interface} not arrived` : g.kind === "rows" ? `${g.interface} ${n(Math.abs(g.rows))} rows ${g.rows > 0 ? "short" : "over"}` : `${g.interface} ${String(g.status || g.kind).toLowerCase()}${g.error_code ? ` (${g.error_code})` : ""}`);
 
@@ -386,20 +397,20 @@ export function PeriodSummary({ th, period, data, keepDag = () => true, only, on
   const all = (data.dates || []).map((d) => {
     const ps = d.pipelines.filter((p) => keepDag(p.dag_id));
     const state = ps.reduce((a, p) => (STATE_RANK.indexOf(p.state) > STATE_RANK.indexOf(a) ? p.state : a), "ok");
-    return { ...d, ps, state, gaps: ps.flatMap((p) => p.gaps), waiting: ps.flatMap((p) => p.waiting), ...Object.fromEntries(["expected", "arrived", "promised", "loaded", "held", "landed"].map((k) => [k, total(ps, k)])) };
+    return { ...d, ps, state, gaps: ps.flatMap((p) => p.gaps), short: ps.flatMap((p) => p.short || []), waiting: ps.flatMap((p) => p.waiting), ...Object.fromEntries(["expected", "arrived", "promised", "loaded", "held", "landed"].map((k) => [k, total(ps, k)])) };
   }).filter((d) => d.ps.length);
-  const rows = only ? all.filter((d) => d.state === "gap" || d.state === "held") : all;
+  const rows = only ? all.filter((d) => d.state !== "ok" && d.state !== "waiting") : all;
   const count = (s) => all.filter((d) => d.state === s).length;
   const current = data.landed_mode === "on_or_after";      // the target keeps current state only: its counts cannot be added up across dates
   const num = { padding: "5px 8px", textAlign: "right", fontFamily: MONO, whiteSpace: "nowrap" }, cell = { padding: "5px 8px" };
   const val = (v) => (v == null ? "·" : n(v));
   const says = STATE_RANK.filter(count).reverse().map((s) => `${count(s)} ${PERIOD_STATE[s][0]}`).join(" · ");
-  return box(count("gap") ? RED : count("held") ? "#b8800f" : TEAL, `${name} · ${data.from} to ${data.to}`, (
+  return box(count("gap") ? RED : count("held") || count("short") ? "#b8800f" : TEAL, `${name} · ${data.from} to ${data.to}`, (
     <>
       <div data-recon-period-says style={{ marginBottom: 6 }}>{all.length ? `${all.length} business date${all.length === 1 ? "" : "s"}: ${says}. Click a date to open its flow.` : "no business date in the period for this pipeline"}</div>
       {rows.length > 0 && <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, color: th.text }}>
         <thead><tr style={{ color: th.sub }}>{["Business date", "Files arrived", "Promised", "Loaded", "Held", "Landed", "Status", "What to look at"].map((h, i) => <th key={h} style={{ fontWeight: 700, padding: "4px 8px", textAlign: i > 0 && i < 6 ? "right" : "left", borderBottom: `1px solid ${th.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
-        <tbody>{rows.map((d) => { const st = PERIOD_STATE[d.state]; const what = d.gaps.map(gapText); const open = onDay && canOpen(d.business_date); return (
+        <tbody>{rows.map((d) => { const st = PERIOD_STATE[d.state]; const what = [...d.gaps.map(gapText), ...d.short]; const open = onDay && canOpen(d.business_date); return (
           <tr key={d.business_date} data-period-date={d.business_date} data-period-state={d.state} style={{ borderBottom: `1px solid ${th.border}` }}>
             <td style={{ ...cell, whiteSpace: "nowrap" }}>{open ? <button type="button" onClick={() => onDay(d.business_date)} style={{ font: "inherit", fontFamily: MONO, fontWeight: 700, color: BLUE, background: "none", border: 0, padding: 0, cursor: "pointer" }}>{d.business_date}</button> : <span style={{ fontFamily: MONO }}>{d.business_date}</span>}{d.day !== "business" ? <span style={{ color: th.sub }}> {d.day}</span> : null}</td>
             <td style={num}>{d.arrived} of {d.expected}</td>

@@ -10,8 +10,8 @@ import Integration360Console from "../src/Integration360Console.jsx";
 import Integration360TimeTravel, { versionsOf, changeFeed } from "../src/Integration360TimeTravel.jsx";
 import { pipelineGroups } from "../src/Integration360Reconcile.jsx";
 import { businessDates, reconcilePeriod, syntheticHistory, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur } from "../src/integration360History.js";
-import { PIPELINES } from "../src/hubPipelines.js";
-import { withLiveDags, mergeLive } from "../src/integration360Api.js";
+import { pipelineView, PIPELINES } from "../src/hubPipelines.js";
+import { caseFromVerdict, withLiveDags, mergeLive } from "../src/integration360Api.js";
 
 let BAD = 0;
 const ok = (c, m, got = "") => { console.log((c ? "ok   " : "FAIL ") + m + (c ? "" : `  -> ${String(got).slice(0, 220)}`)); if (!c) BAD += 1; };
@@ -235,13 +235,17 @@ ok(/data-recon-rulesbar/.test(recVisual) && /data-rules-pipe-bar="swp_cash_proce
   const pending = { dags: { ...sharedHist.dags, "file-pos": [{ business_date: "2026-11-27", status: "amber", completeness: "pending" }] } };
   ok(/The flow for 2026-11-26/.test(page({}, pending, absent)), "a date still waiting for all its files is not a date with files");
   // the service repeats the pipeline's staged-to-landed counts on every file: they are drawn once, and never as a file's drop
-  const f = (i, rows) => ({ pipeline_id: "file-pos", dag_id: "bbh_file_ingestion", interface: i, status: "ARCHIVED", promised: rows, loaded: rows, staged: 38, held: 0, passed: 38, merged: 33, landed: null, target_total: null, load_gap: 0, ok: true });
+  const f = (i, rows) => ({ pipeline_id: "file-pos", dag_id: "bbh_file_ingestion", interface: i, status: "ARCHIVED", promised: rows, loaded: rows, staged: 38, held: 0, passed: 38, merged: 33, landed: null, target_total: null, load_gap: 0, ok: true, downstream: { issues: [{ stage: "merged", table: "INT_POSITION", text: "5 rows not merged: stg_eod_positions passed 38, INT_POSITION has 33" }], unchecked: [{ stage: "landed", table: "POSITION_SUMMARY" }] } });
   const five = { business_date: "2026-11-26", rows: [f("EODCHANGEDPOSITIONS", 348), f("EODPOSITIONSSUPPLEMENTAL", 440), f("EODPOSVALAGGR", 21), f("EOD_POSITIONS", 38), f("FXFORWARD", 0)] };
   const day = page({ end: "2026-11-26" }, sharedHist, five), table = page({ end: "2026-11-26", rv: "table" }, sharedHist, five);
   const times = (h, re) => (h.match(re) || []).length;
   ok(times(day, /data-flow-row="/g) === 5 && times(day, /data-flow-stage="staged"/g) === 1 && times(day, /data-flow-stage="loaded"/g) === 5 && !/data-flow-drop/.test(day) && times(day, /data-flow-verdict=/g) === 1, "five files, one set of pipeline counts, one verdict, no false drop");
-  ok(/data-flow-stage="merged" data-flow-below="1"/.test(day) && /merged is 5 below passed: check each stage 2 table/.test(day) && /landed: not read/.test(day), "merged below passed is amber with the reason");
+  ok(/data-flow-stage="merged" data-flow-below="1"/.test(day) && /5 rows not merged: stg_eod_positions passed 38, INT_POSITION has 33/.test(day) && /landed: not read/.test(day), "merged below passed is amber with the reason");
   ok(times(table, />38</g) === 4 && times(table, />33</g) === 1 && times(table, /data-recon-whole="file-pos"/g) === 1, "the table has the pipeline's counts on one row");
+ok(/data-flow-verdict="amber"/.test(day) && !/>reconciled</.test(day) && /landed not checked/.test(day) && /could not be read: POSITION_SUMMARY/.test(day) && /data-verdict="amber"/.test(table) && /landed not checked/.test(table), "a green verdict from before the check does not stay reconciled, and an unread target says so");
+  const fine = page({ end: "2026-11-26" }, sharedHist, { ...five, rows: five.rows.map((r) => ({ ...r, downstream: { issues: [], unchecked: [] } })) });
+  ok(/data-flow-verdict="green"/.test(fine) && !/data-flow-below|not checked/.test(fine), "a sum below passed is not judged on the page: the service found every table whole");
+  ok(/nothing reached the target/.test(caseFromVerdict({ status: "amber", reason: "nothing landed in POSITION_SUMMARY: 38 rows passed staging" }, PIPELINES[0], pipelineView(PIPELINES[0])).i360) && /did not reach stage 2/.test(caseFromVerdict({ status: "amber", reason: "5 rows not merged: stg_x passed 38, INT_POSITION has 33" }, PIPELINES[0], pipelineView(PIPELINES[0])).i360), "the run page explains the reason");
   const out = pipelineGroups([{ pipeline_id: "o", interface: "S1", held: 2, passed: 5 }, { pipeline_id: "o", interface: "S2", held: 0, passed: 9 }], [{ id: "o", channel: "outbound" }]);
   ok(out.length === 1 && out[0].outbound && out[0].whole === null, "an outbound submission keeps its own counts");
   // a week or a month: a row per business date instead of one date's flow
@@ -250,12 +254,13 @@ ok(/data-recon-rulesbar/.test(recVisual) && /data-rules-pipe-bar="swp_cash_proce
     { business_date: "2026-11-27", day: "business", state: "waiting", pipelines: [pp({ state: "waiting", arrived: 0, promised: null, loaded: null, held: null, landed: null, waiting: ["A", "B"] })] },
     { business_date: "2026-11-26", day: "business", state: "gap", pipelines: [pp({ state: "gap", loaded: 996, gaps: [{ interface: "EOD_POSITIONS", kind: "rows", rows: 4 }] }), pp({ pipeline_id: "file-x", dag_id: "other_dag", state: "gap", arrived: 1, gaps: [{ interface: "TAXLOTS", kind: "failed", status: "QUARANTINED", error_code: "E1" }, { interface: "LOTS2", kind: "missing" }] })] },
     { business_date: "2026-11-25", day: "business", state: "held", pipelines: [pp({ state: "held", held: 7 })] },
+    { business_date: "2026-11-23", day: "business", state: "short", pipelines: [pp({ state: "short", short: ["5 rows not merged: stg_x passed 38, INT_X has 33"] })] },
     { business_date: "2026-11-24", day: "business", state: "ok", pipelines: [pp({})] }] };
   const per = (query, reconPeriod = sumFix) => renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", ...query }, history: sharedHist, live: { dags: {} }, reconcile: sharedCorr, recon: sharedRecon, reconPeriod, rules: { pipelines: [] } }} />);
   const monthly = per({});
-  ok(/data-recon-period="month"/.test(monthly) && (monthly.match(/data-period-date=/g) || []).length === 4 && !/data-recon-flow|data-recon-rulesbar/.test(monthly) && /data-recon-grid/.test(monthly), "Month shows a row per business date in place of the flow, and keeps the corrections");
-  ok(/4 business dates: 1 needs a look · 1 waiting for files · 1 rows held · 1 reconciled/.test(monthly) && /EOD_POSITIONS 4 rows short, TAXLOTS quarantined \(E1\), LOTS2 not arrived/.test(monthly) && /2 files still to come/.test(monthly) && /7 rows held in staging/.test(monthly), "each date says what to look at");
-  ok(/data-period-total[^>]*>.*?7 of 10<.*?4,000<.*?3,996</.test(monthly) && /not added up/.test(monthly) && /Could not be read: POSITION_SUMMARY/.test(monthly), "the total adds the rows, leaves a current-state target out, and names what could not be read");
+  ok(/data-recon-period="month"/.test(monthly) && (monthly.match(/data-period-date=/g) || []).length === 5 && !/data-recon-flow|data-recon-rulesbar/.test(monthly) && /data-recon-grid/.test(monthly), "Month shows a row per business date in place of the flow, and keeps the corrections");
+  ok(/5 business dates: 1 needs a look · 1 waiting for files · 1 rows did not arrive · 1 rows held · 1 reconciled/.test(monthly) && /5 rows not merged: stg_x/.test(monthly) && /EOD_POSITIONS 4 rows short, TAXLOTS quarantined \(E1\), LOTS2 not arrived/.test(monthly) && /2 files still to come/.test(monthly) && /7 rows held in staging/.test(monthly), "each date says what to look at");
+  ok(/data-period-total[^>]*>.*?9 of 12<.*?5,000<.*?4,996</.test(monthly) && /not added up/.test(monthly) && /Could not be read: POSITION_SUMMARY/.test(monthly), "the total adds the rows, leaves a current-state target out, and names what could not be read");
   ok(/data-recon-period="week"/.test(per({ period: "week", rv: "table" })) && !/data-reconcile-date=/.test(per({ period: "week", rv: "table" })) && /has no week or month/.test(per({}, { error: "This Integration 360 service has no week or month summary yet" })) && /reading the registry/.test(per({}, null)), "the week, the table view, a refusal and the wait");
   ok(!/data-recon-period/.test(per({ period: "day" })) && /data-recon-flow/.test(per({ period: "day" })), "Day keeps the flow of one date");
   const D = businessDates(44, new Date("2026-11-27T12:00:00Z"));
