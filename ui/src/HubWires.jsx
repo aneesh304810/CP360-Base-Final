@@ -18,7 +18,35 @@ export const OPS = {
   phys: { label: "PUBLISH", c: "#6d3ac0", transformed: false },
   bridged: { label: "BRIDGED", c: "#5f87a7", transformed: false },
 };
-const STAGE_C = { SRC: "#6d3ac0", STG1: "#00a3a3", STG2: "#0091bf", DWH: "#0f4775" };
+
+/** The lanes of the picture: a layer each, in the order the data flows. Silver is two lanes, the staging views and the
+ * intermediate merges, because that is where the work happens. A table's lane comes from its model's folder in the dbt
+ * project (the node's `sublayer`), else from its name. The tint and the words are the medallion names beside the hub's own. */
+export const LANES = [
+  { key: "SRC", word: "Source files", code: "", c: "#c9a227", fg: "#8a6d1f", means: "as the vendor sends them · nothing changed" },
+  { key: "STG1", word: "Bronze", code: "RAW", c: "#b5651d", fg: "#a0522d", means: "the loader fills · as delivered · plus the audit columns" },
+  { key: "STG2a", word: "Silver", code: "Stage 2 · staging", c: "#7f8c9a", fg: "#5b6b7a", means: "typed and checked · DQ flags · this date only" },
+  { key: "STG2b", word: "Silver", code: "Stage 2 · intermediate", c: "#7f8c9a", fg: "#5b6b7a", means: "merged on keys · joins and derivations" },
+  { key: "DWH", word: "Gold", code: "Marts", c: "#d4a017", fg: "#8a6a00", means: "the published shape · what consumers read" },
+];
+const LANE_AT = Object.fromEntries(LANES.map((l, i) => [l.key, i]));
+export function laneOf(n) {
+  if (n.stage !== "STG2") return n.stage in LANE_AT ? n.stage : "STG2b";
+  const sub = String(n.sublayer || "").toLowerCase();
+  if (sub === "staging") return "STG2a";
+  if (sub === "intermediate" || sub === "marts") return "STG2b";
+  const name = String(n.model_name || n.table || "").toLowerCase();
+  return /^(stg|stage|raw)[_ ]/.test(name) ? "STG2a" : "STG2b";
+}
+export const laneOfTable = (graph, key) => { const n = graph.nodes.find((x) => `${x.stage}:${x.table}` === key); return n ? laneOf(n) : "STG2b"; };
+/** The lane's words for this graph: the channel's own stage labels beside the medallion name. */
+export function laneWords(lane, labels) {
+  const L = LANES[LANE_AT[lane]], lb = labels || {};
+  if (lane === "SRC") return { title: (lb.SRC && lb.SRC !== "File" ? lb.SRC : "Source files").toUpperCase(), means: L.means };
+  const code = lane === "STG1" ? (lb.STG1 || L.code) : lane === "DWH" ? (lb.DWH || L.code) : `${lb.STG2 && lb.STG2 !== "Conformed" ? lb.STG2 : "Stage 2"} · ${lane === "STG2a" ? "staging" : "intermediate"}`;
+  return { title: `${L.word} · ${code}`.toUpperCase(), means: L.means };
+}
+const LANE_HEAD = 46, LANE_FOOT = 24, LANE_GAP = 14;
 
 /** Tables by depth: a table sits one column right of the furthest table that feeds it. `show(node)` says which column rows
  * are drawn; a table whose rows are not all shown ends in a "+N columns" row, and the wires of the hidden columns land there. */
@@ -35,14 +63,18 @@ export function wireLayout(graph, show) {
     const consumers = tables.filter((o) => feeds[o].has(t)).map((o) => depth[o]);
     if (consumers.length) depth[t] = Math.max(0, Math.min(...consumers) - 1);
   });
-  const levels = []; tables.forEach((t) => { (levels[depth[t]] = levels[depth[t]] || []).push(t); });
+  // columns: by lane, then by depth inside the lane; a lane with no table is not drawn
+  const laneOfT = {}; tables.forEach((t) => { const n = graph.nodes.find((x) => `${x.stage}:${x.table}` === t); laneOfT[t] = n ? laneOf(n) : "STG2b"; });
+  const colKeys = [...new Set(tables.map((t) => `${LANE_AT[laneOfT[t]]}:${depth[t]}`))].sort((a, b) => { const [la, da] = a.split(":").map(Number), [lb, db] = b.split(":").map(Number); return la - lb || da - db; });
+  const colAt = Object.fromEntries(colKeys.map((k, i) => [k, i]));
+  const levels = []; tables.forEach((t) => { const i = colAt[`${LANE_AT[laneOfT[t]]}:${depth[t]}`]; (levels[i] = levels[i] || []).push(t); });
   const boxes = {}; let H = 0;
   const allRows = {}; tables.forEach((t) => { allRows[t] = graph.nodes.filter((n) => `${n.stage}:${n.table}` === t); });
   const plan = {}; tables.forEach((t) => { const rows = show ? allRows[t].filter(show) : allRows[t]; const hidden = allRows[t].length - rows.length; plan[t] = { rows, hidden, h: HEAD + rows.length * ROW + (hidden && rows.length ? ROW : 0) }; });
   const colHeights = levels.map((lv) => lv.reduce((a, t) => a + plan[t].h, 0) + Math.max(0, lv.length - 1) * GAPY);
-  H = Math.max(...colHeights, 80) + PAD * 2;
+  H = Math.max(...colHeights, 80) + PAD * 2 + LANE_HEAD + LANE_FOOT;
   levels.forEach((lv, li) => {
-    let y = PAD + (H - PAD * 2 - colHeights[li]) / 2;
+    let y = LANE_HEAD + PAD + (H - LANE_HEAD - LANE_FOOT - PAD * 2 - colHeights[li]) / 2;
     lv.forEach((t) => {
       const { rows, hidden, h } = plan[t];
       boxes[t] = { x: PAD + li * (NW + COLGAP), y, w: NW, h, rows, hidden, all: allRows[t].length, stage: t.split(":")[0], table: t.split(":").slice(1).join(":"), key: t };
@@ -51,13 +83,22 @@ export function wireLayout(graph, show) {
   });
   const pos = {}, level = {};
   Object.values(boxes).forEach((b) => {
+    b.lane = laneOfT[b.key];
     b.rows.forEach((n, i) => { pos[n.id] = { x: b.x, y: b.y + HEAD + i * ROW + ROW / 2, w: b.w }; level[n.id] = depth[b.key]; });
     if (b.hidden) {
       const fold = { x: b.x, y: b.rows.length ? b.y + HEAD + b.rows.length * ROW + ROW / 2 : b.y + HEAD / 2 + 1, w: b.w, folded: b.key };
       allRows[b.key].forEach((n) => { if (!pos[n.id]) { pos[n.id] = fold; level[n.id] = depth[b.key]; } });
     }
   });
-  return { boxes: Object.values(boxes), pos, level, levels: levels.length, W: PAD * 2 + levels.length * NW + (levels.length - 1) * COLGAP, H };
+  // the lanes: each spans the columns its tables occupy, with half the column gap on either side
+  const lanes = LANES.map((l) => {
+    const cols = colKeys.map((k, i) => [k, i]).filter(([k]) => Number(k.split(":")[0]) === LANE_AT[l.key]).map(([, i]) => i);
+    if (!cols.length) return null;
+    const x0 = PAD + cols[0] * (NW + COLGAP) - (COLGAP - LANE_GAP) / 2, x1 = PAD + cols[cols.length - 1] * (NW + COLGAP) + NW + (COLGAP - LANE_GAP) / 2;
+    return { key: l.key, x: x0, w: x1 - x0, c: l.c, fg: l.fg, tables: tables.filter((t) => laneOfT[t] === l.key).length, cols: cols.length };
+  }).filter(Boolean);
+  if (lanes.length) { lanes[0].x = 4; lanes[0].w += PAD - 4 - (COLGAP - LANE_GAP) / 2; const last = lanes[lanes.length - 1]; last.w = PAD * 2 + levels.length * NW + (levels.length - 1) * COLGAP - 4 - last.x; }
+  return { boxes: Object.values(boxes), pos, level, levels: levels.length, lanes, W: PAD * 2 + levels.length * NW + (levels.length - 1) * COLGAP, H };
 }
 
 /** The drill-down into one table: its columns, and only the columns of other tables wired straight to them. */
@@ -274,21 +315,23 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
           <input value={sideFind} onChange={(e) => setSideFind(e.target.value)} placeholder="filter tables…" aria-label="filter tables" style={{ font: "inherit", fontSize: 10.5, padding: "3px 8px", border: `1px solid ${border}`, borderRadius: 3, width: "100%", boxSizing: "border-box", background: panel, color: text }} />
         </div>
         <div style={{ overflow: "auto", flex: 1, minHeight: 0, padding: "4px 0" }}>
-          {[["Source files", subj.sources], ["Models", subj.models], ["Targets", subj.targets]].map(([h, list]) => {
+          {LANES.map((ln) => {
+            const list = [...subj.sources, ...subj.models, ...subj.targets].filter((x) => laneOfTable(graph, x.key) === ln.key);
             const f = sideFind.trim().toLowerCase();
             const rows = f ? list.filter((x) => x.table.toLowerCase().includes(f)) : list;
             if (!rows.length) return null;
+            const w = laneWords(ln.key, graph.stage_labels);
             return (
-              <div key={h}>
-                <div style={{ ...eyebrow, padding: "6px 10px 3px", fontSize: 9 }}>{h} <span style={{ fontWeight: 400, letterSpacing: 0 }}>{rows.length}</span></div>
+              <div key={ln.key} data-lane-group={ln.key}>
+                <div style={{ ...eyebrow, padding: "7px 10px 3px", fontSize: 9, color: ln.fg, display: "flex", justifyContent: "space-between" }}><span>{w.title}</span><span style={{ fontWeight: 400, letterSpacing: 0 }}>{rows.length}</span></div>
                 {rows.map((x) => {
                   const on = subject === x.key;
                   return (
                     <div key={x.key} role="button" tabIndex={0} data-subject={x.key} data-subject-failed={x.failed ? "1" : undefined} aria-pressed={on}
                       onClick={() => { setSubject(x.key); setDrill(null); setOpen(null); setFind(""); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { setSubject(x.key); setDrill(null); setOpen(null); } }}
                       title={`${x.table}: ${x.columns} columns · its lineage spans ${x.tables} tables, ${x.chainColumns} columns, ${x.links} links${x.bad ? ` · ${x.bad} column${x.bad === 1 ? "" : "s"} with something wrong` : ""}`}
-                      style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 10px 4px 8px", cursor: "pointer", borderLeft: `3px solid ${on ? STAGE_C[x.stage] : "transparent"}`, background: on ? `${STAGE_C[x.stage]}14` : "transparent" }}>
-                      <span style={{ width: 7, height: 7, borderRadius: 2, background: STAGE_C[x.stage], flex: "0 0 7px" }} />
+                      style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 10px 4px 8px", cursor: "pointer", borderLeft: `3px solid ${on ? ln.c : "transparent"}`, background: on ? `${ln.c}1a` : "transparent" }}>
+                      <span style={{ width: 7, height: 7, borderRadius: 2, background: ln.c, flex: "0 0 7px" }} />
                       <span style={{ fontFamily: MONO, fontSize: 10.5, color: x.failed ? "#c1113a" : text, fontWeight: on || x.failed ? 700 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{x.failed ? "✖ " : ""}{x.table}</span>
                       {x.bad && !x.failed ? <span style={{ fontSize: 9, fontWeight: 700, color: "#e67e22" }}>●{x.bad}</span> : null}
                       <span style={{ fontFamily: MONO, fontSize: 9, color: muted }}>{x.columns}</span>
@@ -311,14 +354,30 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
           <span>{drilled.cols} columns · fed by {drilled.feeding} table{drilled.feeding === 1 ? "" : "s"} · feeds {drilled.fed}</span>
           <button type="button" onClick={() => setDrill(null)} style={{ ...ghost, marginLeft: "auto" }}>← back to all tables</button>
         </>}
-        {!drilled && <span style={{ color: muted }}>{subject === "all" ? "table level: the tables with something to say are open, the rest are one line each; click a name to expand or collapse it" : "from the file to where it lands, and nothing else; pick another table on the left, or everything"}</span>}
+        {!drilled && <span style={{ color: muted }}>{subject === "all" ? "table level, by layer: the tables with something to say are open, the rest are one line each; click a name to expand or collapse it" : "from the file to where it lands, by layer, and nothing else; pick another table on the left, or everything"}</span>}
       </div>}
 
       {big && !subject && <div data-wires-pick style={{ background: bg, padding: "18px 16px", flex: full ? 1 : undefined, minHeight: 200, fontSize: 12.5, color: sub }}>
         <b style={{ color: text }}>Pick a table on the left to see its lineage.</b> A source file shows its RAW and staging tables, the models it feeds and the marts they land in. A model or a target shows everything that feeds it and everything it feeds. "Everything" draws all {wireLayout(graph).boxes.length} tables at once.
       </div>}
       {!(big && !subject) && <div ref={box} data-wires-canvas={bigBase ? "folded" : "open"} style={{ background: bg, padding: 8, overflow: "auto", ...(full ? { flex: 1, minHeight: 0 } : { height: big ? 560 : undefined, maxHeight: 560 }) }}>
-        <svg viewBox={`0 0 ${L.W} ${L.H}`} width={Math.round(L.W * zoom)} height={Math.round(L.H * zoom)} style={{ display: "block" }} role="img" aria-label="column wires from source to target">
+        <svg viewBox={`0 0 ${L.W} ${L.H}`} width={Math.round(L.W * zoom)} height={Math.round(L.H * zoom)} style={{ display: "block" }} role="img" aria-label="column wires from source to target, by layer">
+          {L.lanes.map((ln) => {
+            const w = laneWords(ln.key, graph.stage_labels);
+            const total = new Set(graph.nodes.filter((n) => laneOf(n) === ln.key).map((n) => `${n.stage}:${n.table}`)).size;
+            const prev = L.lanes[L.lanes.indexOf(ln) - 1];
+            const join = prev && (graph.stage_labels || {}).STG1 === "RAW" ? { STG1: "loader ▸", STG2a: "dbt staging ▸", STG2b: "dbt intermediate ▸", DWH: "dbt marts ▸" }[ln.key] : null;
+            return (
+              <g key={ln.key} data-lane={ln.key} data-lane-tables={ln.tables}>
+                <rect x={ln.x} y={2} width={ln.w} height={L.H - 4} rx="10" fill={ln.c} opacity="0.09" />
+                <rect x={ln.x} y={2} width={ln.w} height="4" rx="2" fill={ln.c} />
+                <text x={ln.x + 10} y={21} fontSize="10" fontWeight="800" letterSpacing="1" fill={ln.fg}>{w.title}</text>
+                <text x={ln.x + ln.w - 10} y={21} fontSize="9.5" textAnchor="end" fill={ln.fg}>{ln.tables === total ? `${ln.tables} table${ln.tables === 1 ? "" : "s"}` : `${ln.tables} of ${total}`}</text>
+                <text x={ln.x + 10} y={35} fontSize="8.5" fill={muted}>{w.means}</text>
+                {join && <text x={ln.x - LANE_GAP / 2} y={L.H - 8} fontSize="8.5" textAnchor="middle" fill={muted}>{join}</text>}
+                <title>{`${w.title}: ${w.means}`}</title>
+              </g>);
+          })}
           {bundles.map((m, i) => {
             const a = m.a, b = m.b, n = m.items.length;
             const mx = (a.x + a.w + b.x) / 2, my = (a.y + b.y) / 2;
@@ -348,8 +407,8 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
           })}
           {L.boxes.map((b) => (
             <g key={b.key} opacity={!tr || b.rows.some((n) => onPath(n.id)) ? 1 : 0.82} data-table={b.key} data-folded={b.hidden ? b.hidden : undefined}>
-              <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="5" fill={panel} stroke={border} />
-              <rect x={b.x} y={b.y} width={b.w} height="3" rx="1.5" fill={STAGE_C[b.stage]} />
+              <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="5" fill={panel} stroke={LANES[LANE_AT[b.lane]].c} strokeWidth="1.2" />
+              <rect x={b.x} y={b.y} width={b.w} height="3" rx="1.5" fill={LANES[LANE_AT[b.lane]].c} />
               <g onClick={() => big && !drill && toggleTable(b.key)} style={{ cursor: big && !drill ? "pointer" : "default" }} data-table-open={big && !drill ? (openSet.has(b.key) ? "yes" : "no") : undefined}>
                 <rect x={b.x} y={b.y + 3} width={b.w - (big ? 22 : 0)} height={HEAD - 3} fill="transparent" />
                 <text x={b.x + 9} y={b.y + 20} fontSize="11.5" fill={b.hidden && !b.rows.length && failed && failed.startsWith(b.key + ":") ? "#c1113a" : text} style={{ fontFamily: MONO, fontWeight: 700 }}>{b.hidden && !b.rows.length && failed && failed.startsWith(b.key + ":") ? "✖ " : ""}{b.table.length > 22 ? b.table.slice(0, 21) + "…" : b.table}<title>{`${b.table} · ${b.all} columns${big ? (drill === b.key ? " · click to go back" : " · click to drill in") : ""}`}</title></text>
@@ -369,7 +428,7 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
                 const y = b.y + HEAD + i * ROW, isF = n.id === failed, isP = n.id === focus, on = onPath(n.id);
                 return (
                   <g key={n.id} onClick={() => setPick(n.id === pick ? null : n.id)} style={{ cursor: "pointer" }} data-col={n.id}>
-                    <rect x={b.x + 1} y={y} width={b.w - 2} height={ROW} fill={isF ? "#fae0e2" : isP ? "#cae3ee" : on && tr ? `${STAGE_C[b.stage]}12` : "transparent"} stroke={isF ? "#c1113a" : "transparent"} strokeWidth={isF ? 1.4 : 0} />
+                    <rect x={b.x + 1} y={y} width={b.w - 2} height={ROW} fill={isF ? "#fae0e2" : isP ? "#cae3ee" : on && tr ? `${LANES[LANE_AT[b.lane]].c}18` : "transparent"} stroke={isF ? "#c1113a" : "transparent"} strokeWidth={isF ? 1.4 : 0} />
                     <line x1={b.x + 1} x2={b.x + b.w - 1} y1={y} y2={y} stroke={border} />
                     <text x={b.x + 10} y={y + 15} fontSize="11.5" fill={isF ? "#c1113a" : on || !tr ? text : sub} style={{ fontFamily: MONO, fontWeight: isF || isP || (on && tr) ? 700 : 500 }}>{isF ? "✖ " : ""}{n.column.length > 19 ? n.column.slice(0, 18) + "…" : n.column}<title>{`${n.table}.${n.column}${n.type ? ` · ${n.type}${n.length ? `(${n.length})` : ""}` : ""}`}</title></text>
                     {n.type && <text x={b.x + b.w - 8} y={y + 15} fontSize="9" textAnchor="end" fill={sub} style={{ fontFamily: MONO }}>{n.type}{n.length ? `(${n.length})` : ""}</text>}
@@ -379,7 +438,7 @@ export default function HubWires({ t, graph, failed, title, subjectInit }) {
         </svg>
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 10, color: muted, padding: "6px 4px 0" }}>
           {Object.entries(OPS).filter(([k]) => k !== "bridged").map(([k, v]) => <span key={k}><span style={{ display: "inline-block", width: 18, height: 3, background: v.c, verticalAlign: "middle", marginRight: 5, borderRadius: 2 }} />{v.label}</span>)}
-          <span style={{ marginLeft: "auto" }}>a dot on a wire is an operation between source and target</span>
+          <span style={{ marginLeft: "auto" }}>a dot on a wire is an operation between source and target · a lane is a layer: the model's folder in the dbt project decides it</span>
         </div>
       </div>}
       </div></div>

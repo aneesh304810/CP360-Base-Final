@@ -148,8 +148,160 @@ export function TransformationRules({ th, date, rules, onOpen }) {
     </div>);
 }
 
-export default function Integration360Reconcile({ t = {}, corrections, hist, days, onDays, onOpen, date, recon, rules }) {
+const STAGES = ["promised", "loaded", "staged", "held", "passed", "merged", "landed"];
+const STAGE_C = { promised: "#c9a227", loaded: "#b5651d", staged: "#7f8c9a", held: RED, passed: "#7f8c9a", merged: "#5b6b7a", landed: "#d4a017" };
+const VERDICT_ORDER = ["held", "failing", "warned", "required", "unguarded", "proven"];
+const VERDICT_C = { held: RED, failing: "#e4576b", warned: "#e0a13d", required: "#f0c674", unguarded: "#8fa3b5", proven: TEAL };
+const dayList = (end, days) => { const out = []; const d = new Date(`${end}T00:00:00Z`); for (let i = days - 1; i >= 0; i--) { const x = new Date(d.getTime() - i * 86400000); out.push(x.toISOString().slice(0, 10)); } return out; };
+
+/** The flow of one interface through the stages for the date, as bars: promised, loaded, staged, held, passed, merged, landed.
+ * A bar lower than the one before it is a drop, drawn red; held is red whenever it is above zero. */
+function FlowStrip({ th, r }) {
+  const max = Math.max(1, ...STAGES.map((k) => Number(r[k]) || 0));
+  const W = 700, H = 46, cw = W / STAGES.length, bh = 26;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} style={{ display: "block" }} role="img" aria-label={`${r.interface}: the rows through the stages`}>
+      {STAGES.map((k, i) => {
+        const v = r[k] == null ? null : Number(r[k]); const prev = i ? Number(r[STAGES[i - 1]] || 0) : null;
+        const h = v == null ? 0 : Math.max(v > 0 ? 2 : 0, (v / max) * bh);
+        const drop = k === "held" ? v > 0 : v != null && prev != null && i > 0 && STAGES[i - 1] !== "held" && v < prev;
+        const c = drop ? RED : STAGE_C[k];
+        return (
+          <g key={k} data-flow-stage={k} data-flow-drop={drop ? "1" : undefined}>
+            <rect x={i * cw + 6} y={2} width={cw - 12} height={bh} rx="3" fill={th.border} opacity="0.35" />
+            {v != null && <rect x={i * cw + 6} y={2 + bh - h} width={cw - 12} height={h} rx="3" fill={c} opacity={k === "held" && !v ? 0.3 : 0.9} />}
+            <text x={i * cw + cw / 2} y={2 + bh / 2 + 4} fontSize="10" fontWeight="700" textAnchor="middle" fill={v != null && h > 14 ? "#fff" : (drop ? RED : th.text)} style={{ fontFamily: MONO }}>{v == null ? "·" : n(v)}</text>
+            <text x={i * cw + cw / 2} y={H - 3} fontSize="8.5" textAnchor="middle" fill={th.sub} letterSpacing="0.4">{k.toUpperCase()}</text>
+            <title>{`${k}: ${v == null ? "not read" : n(v)}${drop ? " · a drop against the stage before" : ""}`}</title>
+          </g>);
+      })}
+    </svg>);
+}
+
+/** The visual reconciliation: the flow per interface for the date with the verdict beside it, the transformation rules per
+ * pipeline as a bar of verdicts with a chip per model, and the window's corrections on a calendar grid. Filters narrow all three. */
+export function ReconcileVisual({ th, date, days, recon, rules, corrections, hist, onOpen, pipelines = PIPELINES, only, pipe, openModelInit }) {
+  const [openModel, setOpenModel] = React.useState(openModelInit || null);
+  const byDag = Object.fromEntries(pipelines.filter((p) => p.dag_id).map((p) => [p.dag_id, p]));
+  const keepDag = (d) => !pipe || d === pipe;
+  const rows = (recon && !recon.error ? recon.rows || [] : []).filter((r) => keepDag(r.dag_id) && (!only || r.ok === false));
+  const verdictOf = (dag) => { const p = byDag[dag]; const r = p && hist && hist[p.id] ? hist[p.id].find((x) => x.business_date === date) : null; return r && r.status !== "none" ? r : null; };
+  const word = (v, good) => (!v || v === "unknown" ? ["unknown", th.sub] : good.includes(v) ? [v.replace("_", " "), TEAL] : v === "pending" || v === "warning" || v === "held" ? [v, "#b8800f"] : [v, RED]);
+  const pipes = (rules && !rules.error ? rules.pipelines || [] : []).filter((p) => keepDag(p.dag_id));
+  const { rows: corr } = reconcileRows(corrections || [], hist, pipelines);
+  const corrRows = corr.filter((r) => keepDag(r.dag_id) && (!only || r.status === "red" || r.status === "amber"));
+  const dates = dayList(date, days);
+  const corrPipes = [...new Set(corrRows.map((r) => r.dag_id))];
+  const cell = {};
+  corrRows.forEach((r) => { (cell[`${r.dag_id}|${r.business_date}`] = cell[`${r.dag_id}|${r.business_date}`] || []).push(r); });
+  const sec = (attr, title, sub, tone, body) => (
+    <div {...{ [attr]: "" }} style={{ marginTop: 12, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${tone}`, borderRadius: 10, padding: "10px 14px 12px" }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}><b style={{ fontSize: 12.5, color: th.text }}>{title}</b><span style={{ fontSize: 11, color: th.sub }}>{sub}</span></div>
+      {body}
+    </div>);
+  const gaps = rows.filter((r) => r.ok === false).length;
+  const chip = (v, k) => <span key={k} data-rule-verdict={v} style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 6, background: `${VERDICT_C[v] || th.border}33`, color: v === "proven" ? TEAL : v === "unguarded" ? "#5c7c94" : v === "held" || v === "failing" ? RED : "#b8800f", whiteSpace: "nowrap" }}>{VERDICT[v] ? VERDICT[v][0] : v}</span>;
+  return (
+    <div data-reconcile-visual>
+      {sec("data-recon-flow", `The flow for ${date}`, `each interface's rows through the stages, promised to landed; a red bar is a drop against the stage before, or rows held · ${rows.length} interface${rows.length === 1 ? "" : "s"}${gaps ? ` · ${gaps} with a gap` : rows.length ? " · all reconciled" : ""}`, gaps ? RED : TEAL,
+        rows.length ? (
+          <div style={{ display: "grid", gap: 6 }}>
+            {rows.map((r, i) => { const p = byDag[r.dag_id]; const v = verdictOf(r.dag_id); const st = v ? (STATUS[v.status] || STATUS.none) : null; const c = v ? word(v.completeness, ["complete"]) : null, tm = v ? word(v.timeliness, ["on_time", "on time"]) : null, co = v ? word(v.correctness, ["passing", "clean"]) : null; return (
+              <div key={i} data-flow-row={r.interface} style={{ display: "grid", gridTemplateColumns: "190px 1fr 210px", gap: 12, alignItems: "center", padding: "4px 0", borderTop: i ? `1px solid ${th.border}` : "none", background: r.ok === false ? "#fff6f6" : "transparent" }}>
+                <div>
+                  <div role="link" tabIndex={0} onClick={() => onOpen && p && onOpen(p.id, date)} style={{ fontSize: 11.5, fontWeight: 700, color: p ? BLUE : th.text, cursor: p ? "pointer" : "default" }}>{p ? p.name : r.dag_id}</div>
+                  <div style={{ fontFamily: MONO, fontSize: 10.5, color: th.sub }}>{r.interface} · <span style={{ fontWeight: 700, color: /QUARANTINED|FAILED/.test(String(r.status || "")) ? RED : /ARCHIVED|ACCEPTED/.test(String(r.status || "")) ? TEAL : th.sub }}>{r.status || "not arrived"}</span></div>
+                  {r.load_gap ? <div style={{ fontSize: 10.5, fontWeight: 700, color: RED }}>gap {n(r.load_gap)}</div> : null}
+                </div>
+                <FlowStrip th={th} r={r} />
+                <div style={{ fontSize: 10.5, display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+                  {st ? <span data-flow-verdict={v.status} style={{ fontWeight: 800, color: st[1] }}>{st[0]}</span> : <span style={{ color: th.sub }}>no verdict yet</span>}
+                  {v && [["complete", c], ["on time", tm], ["correct", co]].map(([l, w]) => <span key={l} style={{ padding: "0 6px", borderRadius: 5, background: `${w[1]}1f`, color: w[1], fontWeight: 700 }}>{l}: {w[0]}</span>)}
+                  {v && v.failing_checks ? <span style={{ color: RED, fontWeight: 700 }}>{v.failing_checks} failing check{v.failing_checks === 1 ? "" : "s"}</span> : null}
+                </div>
+              </div>); })}
+            <div style={{ fontSize: 10.5, color: th.sub, marginTop: 4 }}>Promised is the trailer count. Held rows stay in Stage 2 with their DQ flag and never land. Merged and landed come from Stage 2 and the target for the date.</div>
+          </div>) : <div style={{ fontSize: 11.5, color: th.sub }}>{recon && recon.error ? recon.error : !recon ? "reading the registry, stage 2 and the target…" : only ? "no interface with a gap" : "no registry row for any pipeline on this date: the files have not arrived, or the control connection is not configured"}</div>)}
+
+      {sec("data-recon-rulesbar", `The transformation rules for ${date}`, "per pipeline, every derived column's rule as a verdict: held or failing in red, warned or required in amber, proven in teal, unguarded grey · click a model to read its rules", pipes.some((p) => (p.summary || {}).held || (p.summary || {}).failing) ? RED : TEAL,
+        pipes.length ? (
+          <div style={{ display: "grid", gap: 10 }}>
+            {pipes.map((p) => {
+              const sm = p.summary || {}; const total = VERDICT_ORDER.reduce((a, k) => a + (sm[k] || 0), 0);
+              const models = (p.models || []).filter((m) => !only || m.rules.some((r) => r.verdict === "held" || r.verdict === "failing"));
+              return (
+                <div key={p.dag_id} data-rules-pipe-bar={p.dag_id}>
+                  <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", fontSize: 11.5 }}>
+                    <b role="link" tabIndex={0} onClick={() => onOpen && onOpen(p.pipeline_id, date)} style={{ color: BLUE, cursor: "pointer" }}>{p.name}</b>
+                    <span style={{ fontFamily: MONO, color: th.sub, fontSize: 10.5 }}>{(p.interfaces || []).join(", ")}</span>
+                    {p.available ? <span style={{ color: th.sub }}>{n(total)} rules</span> : <span style={{ color: th.sub }}>no dbt manifest read for this pipeline yet{p.reason ? `: ${p.reason}` : ""}</span>}
+                    {p.available && VERDICT_ORDER.filter((k) => sm[k]).map((k) => <span key={k}>{chip(k, k)} <b style={{ fontFamily: MONO, color: th.text, fontSize: 11 }}>{n(sm[k])}</b></span>)}
+                  </div>
+                  {p.available && total > 0 && (
+                    <div data-verdict-bar style={{ display: "flex", height: 12, borderRadius: 6, overflow: "hidden", marginTop: 5, background: th.border }}>
+                      {VERDICT_ORDER.filter((k) => sm[k]).map((k) => <span key={k} title={`${VERDICT[k] ? VERDICT[k][0] : k}: ${n(sm[k])}`} style={{ width: `${(sm[k] / total) * 100}%`, background: VERDICT_C[k] }} />)}
+                    </div>)}
+                  {p.available && models.length > 0 && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 6 }}>
+                      {models.map((m) => {
+                        const worst = VERDICT_ORDER.find((k) => m.rules.some((r) => r.verdict === k)) || "proven";
+                        const on = openModel === `${p.dag_id}:${m.model}`;
+                        return (
+                          <span key={m.model} role="button" tabIndex={0} data-rules-model={m.model} data-rules-worst={worst} aria-pressed={on} onClick={() => setOpenModel(on ? null : `${p.dag_id}:${m.model}`)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setOpenModel(on ? null : `${p.dag_id}:${m.model}`); }}
+                            style={{ fontFamily: MONO, fontSize: 10.5, padding: "2px 8px", borderRadius: 6, cursor: "pointer", border: `1px solid ${on ? th.text : VERDICT_C[worst]}`, background: on ? th.text : `${VERDICT_C[worst]}22`, color: on ? "#fff" : th.text, fontWeight: on ? 700 : 500 }}>
+                            {m.model} <span style={{ color: on ? "#fff" : th.sub }}>· {m.rules.length}</span>
+                          </span>);
+                      })}
+                    </div>)}
+                  {p.available && models.filter((m) => openModel === `${p.dag_id}:${m.model}`).map((m) => (
+                    <table key={m.model} data-rules-open={m.model} style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, marginTop: 6 }}>
+                      <thead><tr style={{ color: th.sub, textAlign: "left" }}>{["Column", "Rule", "From", "Guarded by", "Result", "Held", "Verdict"].map((h) => <th key={h} style={{ fontWeight: 700, padding: "4px 8px", borderBottom: `1px solid ${th.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+                      <tbody>{m.rules.filter((r) => !only || r.verdict === "held" || r.verdict === "failing").map((r) => (
+                        <tr key={r.column} data-rule={`${m.model}.${r.column}`} style={{ background: r.verdict === "held" || r.verdict === "failing" ? "#fff6f6" : "transparent" }}>
+                          <td style={{ padding: "4px 8px", fontFamily: MONO, color: th.text }}>{r.column}{r.required ? <span style={{ color: "#b8800f" }}> *</span> : null}</td>
+                          <td style={{ padding: "4px 8px", fontFamily: MONO, color: th.text, wordBreak: "break-word", maxWidth: 420 }}>{r.rule}</td>
+                          <td style={{ padding: "4px 8px", fontFamily: MONO, fontSize: 10.5, color: th.sub }}>{(r.from || []).join(", ")}</td>
+                          <td style={{ padding: "4px 8px", fontFamily: MONO, color: r.test ? th.text : th.sub }}>{r.test ? r.test.name : "nothing"}</td>
+                          <td style={{ padding: "4px 8px", fontFamily: MONO, color: r.test ? (r.test.status === "pass" ? TEAL : RED) : th.sub }}>{r.test ? `${r.test.status}${r.test.failures != null ? ` (${n(r.test.failures)})` : ""}` : ""}</td>
+                          <td style={{ padding: "4px 8px", fontFamily: MONO, color: r.held ? RED : th.sub }}>{r.held ? `${n(r.held)}${r.reason ? ` ${r.reason}` : ""}` : ""}</td>
+                          <td style={{ padding: "4px 8px" }}>{chip(r.verdict, r.column)}</td>
+                        </tr>))}</tbody>
+                    </table>))}
+                </div>);
+            })}
+          </div>) : <div style={{ fontSize: 11.5, color: th.sub }}>{rules && rules.error ? rules.error : !rules ? "reading the manifests and the day's results…" : "no file pipeline with models to reconcile"}</div>)}
+
+      {sec("data-recon-grid", `Corrections over the last ${days} days`, "a dot is a correction on that pipeline and date: purple for a file re-delivered or reloaded, blue for rows restated by a later load, amber for a rerun or backfill run; a red ring means the date still does not reconcile · click one to open the date", corrRows.some((r) => r.status === "red" || r.status === "amber") ? RED : TEAL,
+        corrPipes.length ? (() => {
+          const cw = Math.max(9, Math.min(18, Math.floor(1000 / dates.length))), rh = 22, lw = 170, W = lw + dates.length * cw + 8, H = 18 + corrPipes.length * rh + 4;
+          const dotC = (list) => { const fam = list.some((r) => r.kind === "restated" || r.kind === "restated_by") ? BLUE : list.some((r) => r.family === "data") ? PURPLE : "#b8800f"; return fam; };
+          return (
+            <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ display: "block", maxWidth: W }} role="img" aria-label="corrections by pipeline and date">
+              {dates.map((d, i) => { const wk = [0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay()); const day = d.slice(8); return (
+                <g key={d}>
+                  {wk && <rect x={lw + i * cw} y={14} width={cw} height={H - 18} fill={th.border} opacity="0.35" />}
+                  {(day === "01" || i === 0 || (dates.length <= 40 ? true : i % 7 === 0)) && <text x={lw + i * cw + cw / 2} y={10} fontSize={dates.length > 40 ? 8 : 8.5} textAnchor="middle" fill={th.sub} style={{ fontFamily: MONO }}>{day === "01" || i === 0 ? d.slice(5, 7) + "/" + day : day}</text>}
+                </g>); })}
+              {corrPipes.map((dag, ri) => { const p = byDag[dag]; const y = 14 + ri * rh; return (
+                <g key={dag} data-grid-row={dag}>
+                  <text x={lw - 8} y={y + rh / 2 + 4} fontSize="10.5" textAnchor="end" fill={th.text} fontWeight="700">{p ? p.name : dag}</text>
+                  <line x1={lw} x2={W - 8} y1={y + rh} y2={y + rh} stroke={th.border} />
+                  {dates.map((d, i) => { const list = cell[`${dag}|${d}`]; if (!list) return null; const bad = list.some((r) => r.status === "red" || r.status === "amber"); return (
+                    <g key={d} data-corr-cell={`${dag}:${d}`} data-corr-bad={bad ? "1" : undefined} onClick={() => onOpen && p && onOpen(p.id, d)} style={{ cursor: p ? "pointer" : "default" }}>
+                      <circle cx={lw + i * cw + cw / 2} cy={y + rh / 2} r={Math.min(6, cw / 2 - 1)} fill={dotC(list)} stroke={bad ? RED : "none"} strokeWidth={bad ? 2 : 0} />
+                      {list.length > 1 && <text x={lw + i * cw + cw / 2} y={y + rh / 2 + 3} fontSize="7.5" textAnchor="middle" fill="#fff" fontWeight="800">{list.length}</text>}
+                      <title>{`${p ? p.name : dag} · ${d}\n${list.map((r) => `${r.label}: ${r.detail || ""}`).join("\n")}${bad ? "\nstill not reconciled" : ""}`}</title>
+                    </g>); })}
+                </g>); })}
+            </svg>);
+        })() : <div style={{ fontSize: 11.5, color: th.sub }}>{only ? "no correction left unreconciled in the window" : "no correction seen in the window"}</div>)}
+    </div>);
+}
+
+export default function Integration360Reconcile({ t = {}, corrections, hist, days, onDays, onOpen, date, recon, rules, view = "visual", onView }) {
   const th = { text: t.text || NAVY, sub: t.sub || "#5c7c94", panel: t.panel || "#fff", border: t.border || "#d9dee3" };
+  const [only, setOnly] = React.useState(false);
+  const [pipe, setPipe] = React.useState("");
   if (!corrections) return <div data-reconcile="loading" style={{ marginTop: 12, color: th.sub, fontSize: 12 }}>Reading the corrections for the window…</div>;
   if (corrections.error) return <div data-reconcile="error" style={{ marginTop: 12, background: th.panel, border: `1px solid ${th.border}`, borderLeft: `4px solid ${RED}`, borderRadius: 10, padding: "10px 14px", fontSize: 12.5 }}><b style={{ color: RED }}>The corrections could not be read.</b> <span style={{ color: th.sub }}>{corrections.error}</span></div>;
   const { rows, summary } = reconcileRows(corrections, hist);
@@ -183,6 +335,37 @@ export default function Integration360Reconcile({ t = {}, corrections, hist, day
           <td style={cell}><span data-reconciles={r.status} style={{ fontWeight: 700, color: st[1] }}>{st[0]}</span></td>
         </tr>); })}</tbody>
     </table>) : <div style={{ fontSize: 11.5, color: th.sub }}>{empty}</div>);
+  const ghost = (on) => ({ font: "inherit", fontSize: 11, padding: "3px 9px", cursor: "pointer", border: `1px solid ${on ? th.text : th.border}`, borderRadius: 6, background: on ? th.text : th.panel, color: on ? "#fff" : th.text, fontWeight: on ? 700 : 500 });
+  const dagsSeen = [...new Set([...(recon && recon.rows ? recon.rows : []).map((r) => r.dag_id), ...(rules && rules.pipelines ? rules.pipelines : []).map((p) => p.dag_id), ...rows.map((r) => r.dag_id)].filter(Boolean))];
+  const nameOf = (d) => { const p = PIPELINES.find((x) => x.dag_id === d); return p ? p.name : d; };
+  const filters = (
+    <div data-reconcile-filters style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8, fontSize: 11 }}>
+      <span data-reconcile-view={view} style={{ display: "inline-flex", gap: 2, marginRight: 6 }}>{[["visual", "Visual"], ["table", "Table"]].map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => onView && onView(v)} style={ghost(view === v)}>{l}</button>)}</span>
+      <span style={{ color: th.sub }}>pipeline</span>
+      <button type="button" aria-pressed={!pipe} onClick={() => setPipe("")} style={ghost(!pipe)}>all</button>
+      {dagsSeen.map((d) => <button key={d} type="button" data-filter-pipe={d} aria-pressed={pipe === d} onClick={() => setPipe((v) => (v === d ? "" : d))} style={ghost(pipe === d)}>{nameOf(d)}</button>)}
+      <span style={{ color: th.sub, marginLeft: 8 }}>show</span>
+      <button type="button" data-filter-only aria-pressed={only} onClick={() => setOnly((v) => !v)} style={ghost(only)}>only gaps, held and unreconciled</button>
+    </div>);
+  const keepDag = (d) => !pipe || d === pipe;
+  if (view !== "table") return (
+    <div data-reconcile="ok" style={{ marginTop: 12 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 11.5, color: th.sub }}>
+        <b style={{ fontSize: 13, color: th.text }}>Reconcile</b>
+        <span>the whole reconciliation as a picture: the flow through the stages and the verdict for the chosen date, the rules reconciled, then every correction of the last {days} days · the table view has every number</span>
+        {onDays && <span style={{ marginLeft: "auto", display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>{[14, 31, 62, 93].map((d) => <button key={d} type="button" aria-pressed={days === d} onClick={() => onDays(d)} style={{ font: "inherit", fontSize: 11.5, fontWeight: days === d ? 700 : 500, padding: "3px 10px", border: 0, cursor: "pointer", background: days === d ? th.text : th.panel, color: days === d ? "#fff" : th.text }}>{d} days</button>)}</span>}
+      </div>
+      {filters}
+      <ReconcileVisual th={th} date={date} days={days} recon={recon} rules={rules} corrections={corrections} hist={hist} onOpen={onOpen} only={only} pipe={pipe} />
+      <div data-reconcile-tiles style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0,1fr))", gap: 10, marginTop: 12 }}>
+        {tile("Corrections", n(rows.filter((r) => keepDag(r.dag_id)).length), `${summary.filter((s2) => keepDag(s2.dag_id)).length} pipeline${summary.length === 1 ? "" : "s"}`)}
+        {tile("Data corrections", n(data.filter((r) => keepDag(r.dag_id)).length), "files re-delivered, reloaded, restated", data.length ? PURPLE : th.text)}
+        {tile("Transformation corrections", n(trans.filter((r) => keepDag(r.dag_id)).length), "reruns and backfill runs", trans.length ? "#b8800f" : th.text)}
+        {tile("Rows restated", n(restatedRows), "rewritten by a later load", restatedRows ? BLUE : th.text)}
+        {tile("Dates rewritten", n(datesRewritten), "earlier dates touched by a later load", datesRewritten ? BLUE : th.text)}
+        {tile("Still not reconciled", n(unreconciled), "corrected dates whose verdict is not green", unreconciled ? RED : TEAL)}
+      </div>
+    </div>);
   return (
     <div data-reconcile="ok" style={{ marginTop: 12 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 11.5, color: th.sub }}>
@@ -190,8 +373,9 @@ export default function Integration360Reconcile({ t = {}, corrections, hist, day
         <span>the whole reconciliation: the counts through every stage and the correctness check for the chosen date, then every correction of the last {days} days · a corrected date's "reconciles now" is its current verdict</span>
         {onDays && <span style={{ marginLeft: "auto", display: "flex", border: `1px solid ${th.border}`, borderRadius: 8, overflow: "hidden" }}>{[14, 31, 62, 93].map((d) => <button key={d} type="button" aria-pressed={days === d} onClick={() => onDays(d)} style={{ font: "inherit", fontSize: 11.5, fontWeight: days === d ? 700 : 500, padding: "4px 10px", border: 0, background: days === d ? NAVY : th.panel, color: days === d ? "#fff" : th.text, cursor: "pointer" }}>{d} days</button>)}</span>}
       </div>
-      {date && <ReconciliationForDate th={th} date={date} recon={recon} hist={hist} onOpen={onOpen} />}
-      {date && <TransformationRules th={th} date={date} rules={rules} onOpen={onOpen} />}
+      {filters}
+      {date && <ReconciliationForDate th={th} date={date} recon={recon && recon.rows ? { ...recon, rows: recon.rows.filter((r) => keepDag(r.dag_id) && (!only || r.ok === false)) } : recon} hist={hist} onOpen={onOpen} />}
+      {date && <TransformationRules th={th} date={date} rules={rules && rules.pipelines ? { ...rules, pipelines: rules.pipelines.filter((p) => keepDag(p.dag_id)) } : rules} onOpen={onOpen} />}
       <div data-reconcile-tiles style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0,1fr))", gap: 10, marginTop: 10 }}>
         {tile("Corrections", n(rows.length), `${summary.length} pipeline${summary.length === 1 ? "" : "s"}`)}
         {tile("Data corrections", n(data.length), "files re-delivered, reloaded, restated", data.length ? PURPLE : th.text)}

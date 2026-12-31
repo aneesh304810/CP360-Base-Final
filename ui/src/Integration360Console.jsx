@@ -260,7 +260,7 @@ function Dashboard({ t, th, q, hist, allDates, dates, period, end, today, pipeli
       {view === "evidence" && <Integration360Evidence t={th} evidence={evidence} mdUrl={integration360Api.evidenceUrl(end)} />}
       {view === "time" && q.mode === "data" && <Integration360DataPoint t={t || {}} date={end} datasetId={q.ds || null} keyTextIn={q.k || ""} dmode={q.dm || "record"} onPick={({ ds, k, end: bd, dm }) => go({ ds, k, ...(bd ? { end: bd } : {}), ...(dm !== undefined ? { dm: dm === "record" ? null : dm } : {}) })} onOpenNight={({ date: bd, as_of }) => go({ mode: null, period: "day", end: bd, as_of: as_of || null, ds: q.ds, k: q.k })} initial={datapointInit} />}
       {view === "time" && q.mode !== "data" && <Integration360TimeTravelAll t={t || {}} date={end} period={period} timelines={timelinesAll} range={rangeAll} hist={hist} corrections={correctionsTime} calendar={calendarAll} pipelines={pipelines} today={today instanceof Date ? today.toISOString().slice(0, 19) : String(today || "")} asOf={q.as_of} onAsOf={(m) => go({ as_of: m })} onOpen={(pid, bd) => go({ view: null, as_of: null, p: pid, tab: "time", td: bd })} onDay={(bd) => go({ period: "day", end: bd, as_of: null })} />}
-      {view === "reconcile" && <Integration360Reconcile t={th} corrections={correctionsAll} hist={hist} days={rdays} date={end} recon={reconAll} rules={rulesAll} onDays={(d) => go({ rdays: d === 31 ? null : d })} onOpen={(pid, bd) => go({ view: null, rdays: null, p: pid, d: bd })} />}
+      {view === "reconcile" && <Integration360Reconcile t={th} corrections={correctionsAll} hist={hist} days={rdays} date={end} recon={reconAll} rules={rulesAll} onDays={(d) => go({ rdays: d === 31 ? null : d })} onOpen={(pid, bd) => go({ view: null, rdays: null, p: pid, d: bd })} view={q.rv === "table" ? "table" : "visual"} onView={(v) => go({ rv: v === "table" ? "table" : null })} />}
       {view === "pipelines" && <>
 
       {results && (
@@ -531,7 +531,8 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
         {tabBtn("history", "History")}{p.channel === "file" && tabBtn("files", "Files")}{tabBtn("models", "Models")}{tabBtn("lineage", "Lineage")}{tabBtn("time", "Time travel")}{tabBtn("about", "About")}
       </div>
 
-      {tab === "models" && <Integration360Models t={th} models={modelsData.models} model={modelsData.model} onOpen={(name) => go({ m: name })} onBack={() => go({ m: null })} onColumn={() => go({ tab: "lineage" })} />}
+      {tab === "models" && <Integration360Models t={th} models={modelsData.models} model={modelsData.model} onOpen={(name) => go({ m: name })} onBack={() => go({ m: null })} onColumn={() => go({ tab: "lineage" })}
+        onLineage={(stage, table) => go({ tab: "lineage", lt: `${stage}:${table}` })} view={q && q.mv === "table" ? "table" : "layers"} onView={(v) => go({ mv: v === "table" ? "table" : null })} layer={q && q.ml} onLayer={(st) => go({ ml: st, m: null })} />}
 
       {tab === "files" && <FilesPanel th={th} files={files} date={filesDate} title={`${p.name}: the files on the latest business date`} />}
       {tab === "time" && (
@@ -580,7 +581,7 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
               (lineage.summary && lineage.summary[k]) ? <Chip key={k} bg={c === RED ? "#fae0e2" : "#fdf1d8"} fg={c === RED ? RED : "#b8800f"}>{lineage.summary[k]} {l}</Chip> : null)}
             {lineage.summary && lineage.summary.unresolved_models && lineage.summary.unresolved_models.length > 0 && <span>· {lineage.summary.unresolved_models.length} model(s) resolved at table level only</span>}
           </div>
-          <HubWires t={t} graph={lineage} failed={lineage.focus || null} title={`${p.name}: the columns, with ${lineage.business_date}'s bad data on them`} />
+          <HubWires t={t} graph={lineage} failed={lineage.focus || null} subjectInit={q && q.lt ? q.lt : undefined} title={`${p.name}: the columns, with ${lineage.business_date}'s bad data on them`} />
           {lineage.focus && (() => { const n = lineage.nodes.find((x) => x.id === lineage.focus); return n ? (
             <div data-lineage-focus style={{ marginTop: 8, fontSize: 12, color: th.text }}>
               <b style={{ fontFamily: MONO }}>{n.table}.{n.column}</b>{n.bad ? <> · <span style={{ color: RED }}>{n.bad.toLocaleString()} rows held</span>{n.reason ? <span style={{ color: th.sub }}> ({n.reason})</span> : null}</> : null}

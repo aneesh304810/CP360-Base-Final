@@ -10,6 +10,34 @@ const MONO = "ui-monospace, Menlo, monospace";
 const TEAL = "#0e8f7e", RED = "#cc3344", AMBER = "#e0a13d", NAVY = "#10193b";
 const n = (v) => (v == null || v === "" ? "" : Number(v).toLocaleString());
 
+/** The layers as the Lineage tab draws them: the medallion name beside the hub's own, a tint, what the layer means. */
+export const LAYERS = {
+  SRC: { title: "Source files", c: "#c9a227", fg: "#8a6d1f", means: "as the vendor sends them" },
+  STG1: { title: "Bronze · RAW", c: "#b5651d", fg: "#a0522d", means: "the loader fills · as delivered" },
+  STG2: { title: "Silver · Stage 2", c: "#7f8c9a", fg: "#5b6b7a", means: "typed, checked, merged on keys" },
+  DWH: { title: "Gold · Marts", c: "#d4a017", fg: "#8a6a00", means: "the published shape" },
+};
+const LAYER_ORDER = ["SRC", "STG1", "STG2", "DWH"];
+/** Where a Silver model sits: its folder in the dbt project when the manifest says, else its name. */
+export const sublayerOf = (m) => {
+  if (m.stage !== "STG2") return "";
+  const sub = String(m.sublayer || "").toLowerCase();
+  if (sub === "staging" || sub === "intermediate") return sub;
+  const path = String(m.path || "").toLowerCase();
+  if (/\/staging\//.test(path)) return "staging";
+  if (/\/intermediate\//.test(path)) return "intermediate";
+  return /^(stg|stage)[_ ]/.test(String(m.name || "").toLowerCase()) ? "staging" : "intermediate";
+};
+const F = (m) => ["fail", "error", "failed"].includes(String((m.test && m.test.status) || ""));
+/** The tone of a model for the date: red when a test fails, amber when rows are held or a test warns, green otherwise. */
+export const toneOf = (m) => (m.failing ? "red" : m.held || m.warning ? "amber" : m.resource_type === "source" ? "grey" : "green");
+const TONE_C = { red: "#cc3344", amber: "#b8800f", green: "#1f8f4e", grey: "#9aa5b1" };
+/** Which layer opens first: the first with a failing test, else the first with rows held, else the first with models. */
+export function firstLayer(models) {
+  const has = (f) => LAYER_ORDER.find((st) => models.some((m) => m.stage === st && f(m)));
+  return has((m) => m.failing) || has((m) => m.held) || has(() => true) || "STG2";
+}
+
 const MAT_WORD = { view: "view, rebuilt on each run", table: "table, rebuilt on each run", incremental: "incremental: the date's rows are merged in", ephemeral: "folded into the models that read it", source: "source table the loader fills", seed: "seed", snapshot: "snapshot" };
 
 function Pill({ t, children, tone }) {
@@ -18,31 +46,13 @@ function Pill({ t, children, tone }) {
   return <span style={{ display: "inline-block", fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 999, background: bg, color: fg, marginRight: 4 }}>{children}</span>;
 }
 
-export function Catalogue({ t = {}, models, onOpen }) {
-  const th = { text: t.text || NAVY, sub: t.sub || "#5a6480", border: t.border || "#dfe3ec", panel: t.panel || "#fff", panel2: t.panel2 || "#f6f7fb" };
-  if (!models) return <div style={{ fontSize: 12, color: th.sub, padding: 12 }}>Reading the models…</div>;
-  if (!models.available) return (
-    <div data-models-none style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "12px 14px", fontSize: 12.5, color: th.text }}>
-      <b>No dbt manifest has been read yet.</b> <span style={{ color: th.sub }}>{models.reason}</span>
-      <div style={{ fontSize: 11.5, color: th.sub, marginTop: 6 }}>Mount the dbt artifacts on the Admin page, or run <span style={{ fontFamily: MONO }}>dbt compile</span> on the project and post its <span style={{ fontFamily: MONO }}>target/manifest.json</span> to the ingest endpoint. The models, their documentation and their logic come from that one file.</div>
-    </div>);
-  const byLayer = {};
-  models.models.forEach((m) => { (byLayer[m.layer] = byLayer[m.layer] || []).push(m); });
+function LayerTable({ th, rows, onOpen }) {
   return (
-    <div data-models style={{ marginTop: 10 }}>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8, fontSize: 11.5, color: th.sub }}>
-        <Pill t={th} tone="teal">LIVE · dbt manifest {String(models.manifest_hash || "").slice(0, 8)}</Pill>
-        <span>{models.models.length} models and sources</span>
-        {models.business_date && <span>· the rows held and tests failing are for <b style={{ fontFamily: MONO, color: th.text }}>{models.business_date}</b></span>}
-      </div>
-      {models.layers.filter((l) => l.models > 0).map((l) => (
-        <div key={l.stage} data-layer={l.stage} style={{ background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden", marginBottom: 10 }}>
-          <div style={{ padding: "8px 14px", borderBottom: `1px solid ${th.border}`, fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, color: th.sub, background: th.panel2 }}>{l.layer} · {l.models}</div>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead><tr style={{ textAlign: "left", color: th.sub, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.4 }}>{["Model", "What it is", "How it is built", "Reads", "Columns", "Tests", "Held", "Failing"].map((h) => <th key={h} style={{ padding: "6px 10px", fontWeight: 700 }}>{h}</th>)}</tr></thead>
             <tbody>
-              {(byLayer[l.layer] || []).map((m) => (
-                <tr key={m.uid} data-model={m.name} style={{ borderTop: `1px solid ${th.border}`, cursor: onOpen ? "pointer" : "default" }} onClick={() => onOpen && onOpen(m.name)}>
+              {rows.map((m) => (
+                <tr key={m.uid} data-model-row={m.name} style={{ borderTop: `1px solid ${th.border}`, cursor: onOpen ? "pointer" : "default" }} onClick={() => onOpen && onOpen(m.name)}>
                   <td style={{ padding: "6px 10px", fontFamily: MONO, fontWeight: 600, color: th.text, whiteSpace: "nowrap" }}>{m.name}{m.unresolved && <div style={{ fontSize: 10, color: "#b8800f", fontFamily: "inherit", fontWeight: 500 }}>table level only</div>}</td>
                   <td style={{ padding: "6px 10px", color: m.description ? th.text : th.sub, maxWidth: 360 }}>{m.description || <i>not documented in the YAML</i>}</td>
                   <td style={{ padding: "6px 10px", color: th.text, whiteSpace: "nowrap" }}>
@@ -56,8 +66,119 @@ export function Catalogue({ t = {}, models, onOpen }) {
                   <td style={{ padding: "6px 10px", color: m.failing ? RED : m.warning ? "#b8800f" : th.sub }}>{m.failing ? `${m.failing} failing` : m.warning ? `${m.warning} warning` : "—"}</td>
                 </tr>))}
             </tbody>
-          </table>
+          </table>);
+}
+
+const Eyebrow = ({ th, children, color }) => <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase", color: color || th.sub }}>{children}</div>;
+
+/** The catalogue by layer: a tile per layer with the day's numbers, the models listed by layer and sub-layer on the left with a
+ * health dot each, and on the right the chosen model in full, or the chosen layer's table. "One table" is the old long table. */
+export function Catalogue({ t = {}, models, model, onOpen, onBack, onColumn, onLineage, view = "layers", onView, layer, onLayer }) {
+  const th = { text: t.text || NAVY, sub: t.sub || "#5a6480", border: t.border || "#dfe3ec", panel: t.panel || "#fff", panel2: t.panel2 || "#f6f7fb" };
+  const [find, setFind] = React.useState("");
+  const [only, setOnly] = React.useState("");                 // "" | "failing" | "held"
+  const [layerLocal, setLayerLocal] = React.useState(null);
+  if (!models) return <div style={{ fontSize: 12, color: th.sub, padding: 12 }}>Reading the models…</div>;
+  if (!models.available) return (
+    <div data-models-none style={{ marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "12px 14px", fontSize: 12.5, color: th.text }}>
+      <b>No dbt manifest has been read yet.</b> <span style={{ color: th.sub }}>{models.reason}</span>
+      <div style={{ fontSize: 11.5, color: th.sub, marginTop: 6 }}>Mount the dbt artifacts on the Admin page, or run <span style={{ fontFamily: MONO }}>dbt compile</span> on the project and post its <span style={{ fontFamily: MONO }}>target/manifest.json</span> to the ingest endpoint. The models, their documentation and their logic come from that one file.</div>
+    </div>);
+  const all = models.models;
+  const byStage = {}; all.forEach((m) => { (byStage[m.stage] = byStage[m.stage] || []).push(m); });
+  const stages = LAYER_ORDER.filter((st) => (byStage[st] || []).length);
+  const active = (layer && stages.includes(layer) ? layer : null) || (layerLocal && stages.includes(layerLocal) ? layerLocal : null) || (model && model.stage && stages.includes(model.stage) ? model.stage : null) || firstLayer(all);
+  const pickLayer = (st) => { setLayerLocal(st); if (onLayer) onLayer(st); };
+  const sum = (rows, k) => rows.reduce((a, m) => a + (Number(m[k]) || 0), 0);
+  const f = find.trim().toLowerCase();
+  const keep = (m) => (!f || m.name.toLowerCase().includes(f) || String(m.table || "").toLowerCase().includes(f)) && (only !== "failing" || m.failing) && (only !== "held" || m.held);
+  const ghost = (on) => ({ font: "inherit", fontSize: 10.5, padding: "3px 9px", cursor: "pointer", border: `1px solid ${on ? th.text : th.border}`, borderRadius: 6, background: on ? th.text : th.panel, color: on ? "#fff" : th.text, fontWeight: on ? 700 : 500 });
+  const head = (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8, fontSize: 11.5, color: th.sub }}>
+      <Pill t={th} tone="teal">LIVE · dbt manifest {String(models.manifest_hash || "").slice(0, 8)}</Pill>
+      <span>{all.length} models and sources</span>
+      {models.business_date && <span>· the rows held and tests failing are for <b style={{ fontFamily: MONO, color: th.text }}>{models.business_date}</b></span>}
+      <span data-models-view={view} style={{ marginLeft: "auto", display: "inline-flex", gap: 2 }}>
+        {[["layers", "By layer"], ["table", "One table"]].map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => onView && onView(v)} style={ghost(view === v)}>{l}</button>)}
+      </span>
+    </div>);
+  if (view === "table") return (
+    <div data-models style={{ marginTop: 10 }}>
+      {head}
+      {stages.map((st) => (
+        <div key={st} data-layer={st} style={{ background: th.panel, border: `1px solid ${th.border}`, borderTop: `3px solid ${LAYERS[st].c}`, borderRadius: 10, overflow: "hidden", marginBottom: 10 }}>
+          <div style={{ padding: "8px 14px", borderBottom: `1px solid ${th.border}`, fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, color: LAYERS[st].fg, background: th.panel2 }}>{LAYERS[st].title} · {byStage[st].length} <span style={{ fontWeight: 400, textTransform: "none", letterSpacing: 0, color: th.sub }}>· {LAYERS[st].means}</span></div>
+          <LayerTable th={th} rows={byStage[st]} onOpen={onOpen} />
         </div>))}
+    </div>);
+  const tiles = stages.map((st) => {
+    const rows = byStage[st], views = rows.filter((m) => m.materialized === "view").length, inc = rows.filter((m) => m.materialized === "incremental").length, tests = sum(rows, "tests"), failing = sum(rows, "failing"), held = sum(rows, "held"), warning = sum(rows, "warning");
+    const parts = st === "STG1" ? [`${rows.length} the loader fills`, tests ? `${n(tests)} tests` : "no tests: counts reconciled to the trailer"]
+      : [st === "STG2" ? `${rows.filter((m) => sublayerOf(m) === "staging").length} staging · ${rows.filter((m) => sublayerOf(m) === "intermediate").length} intermediate` : `${views} views · ${inc} incremental`, `${n(tests)} tests`];
+    return (
+      <div key={st} role="button" tabIndex={0} data-layer-tile={st} aria-pressed={active === st} onClick={() => pickLayer(st)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") pickLayer(st); }}
+        style={{ flex: 1, minWidth: 0, cursor: "pointer", background: th.panel, border: `1px solid ${th.border}`, borderTop: `4px solid ${LAYERS[st].c}`, borderRadius: 10, padding: "9px 12px", outline: active === st ? `2px solid ${th.text}` : "none", outlineOffset: -1 }}>
+        <Eyebrow th={th} color={LAYERS[st].fg}>{LAYERS[st].title}</Eyebrow>
+        <div style={{ fontSize: 20, fontWeight: 800, color: th.text, lineHeight: 1.2 }}>{rows.length} <span style={{ fontSize: 11, fontWeight: 600, color: th.sub }}>{st === "STG1" ? "tables" : "models"}</span></div>
+        <div style={{ fontSize: 10.5, color: th.sub, marginTop: 2 }}>{parts.join(" · ")}{failing ? <> · <b style={{ color: RED }}>{failing} failing</b></> : null}{held ? <> · <b style={{ color: "#b8800f" }}>{n(held)} held</b></> : null}{warning && !failing && !held ? <> · <b style={{ color: "#b8800f" }}>{warning} warning</b></> : null}</div>
+      </div>);
+  });
+  const row = (m) => {
+    const on = model && model.name === m.name, tone = toneOf(m);
+    const right = m.failing ? `${m.columns} · ${m.failing} failing` : m.held ? `${m.columns} · ${n(m.held)} held` : m.warning ? `${m.columns} · ${m.warning} warn` : `${m.columns} · ${m.tests} test${m.tests === 1 ? "" : "s"}`;
+    return (
+      <div key={m.uid} role="button" tabIndex={0} data-model={m.name} data-model-tone={tone} aria-pressed={!!on} onClick={() => onOpen && onOpen(m.name)} onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && onOpen) onOpen(m.name); }}
+        style={{ display: "flex", alignItems: "center", gap: 7, padding: "3px 8px 3px 10px", borderRadius: 5, cursor: "pointer", background: on ? `${LAYERS[m.stage].c}22` : "transparent", fontWeight: on ? 700 : 400 }}>
+        <span style={{ width: 7, height: 7, borderRadius: 7, background: TONE_C[tone], flex: "0 0 7px" }} />
+        <span style={{ fontFamily: MONO, fontSize: 11.5, color: th.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{m.name}</span>
+        <span style={{ fontFamily: MONO, fontSize: 10, color: tone === "red" ? RED : tone === "amber" ? "#b8800f" : th.sub, whiteSpace: "nowrap" }}>{right}</span>
+      </div>);
+  };
+  const group = (st) => {
+    const rows = byStage[st].filter(keep);
+    const open = st === active;
+    const subs = st === "STG2" ? [["staging", "Staging · views, rebuilt each run"], ["intermediate", "Intermediate · merges on keys"]] : [["", ""]];
+    return (
+      <div key={st} data-layer={st} data-layer-open={open ? "yes" : "no"} style={{ marginTop: 8 }}>
+        <div role="button" tabIndex={0} onClick={() => pickLayer(st)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") pickLayer(st); }} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "2px 8px", cursor: "pointer" }}>
+          <Eyebrow th={th} color={LAYERS[st].fg}>{LAYERS[st].title}</Eyebrow><span style={{ fontSize: 10.5, color: th.sub }}>{rows.length}{f || only ? ` of ${byStage[st].length}` : ""} {open ? "▾" : "▸"}</span>
+        </div>
+        {open && subs.map(([k, label]) => { const list = k ? rows.filter((m) => sublayerOf(m) === k) : rows; if (!list.length) return null; return (
+          <div key={k || st} data-sublayer={k || undefined}>
+            {label && <div style={{ fontSize: 9, letterSpacing: 0.6, textTransform: "uppercase", color: "#8a98a6", margin: "4px 0 1px 10px" }}>{label} · {list.length}</div>}
+            {list.map(row)}
+          </div>); })}
+        {open && !rows.length && <div style={{ fontSize: 11, color: th.sub, padding: "2px 10px" }}>none match</div>}
+      </div>);
+  };
+  const detail = model && !model.error && model.columns ? model : null;
+  return (
+    <div data-models style={{ marginTop: 10 }}>
+      {head}
+      <div data-layer-tiles style={{ display: "flex", gap: 10 }}>{tiles}</div>
+      <div style={{ display: "flex", gap: 0, marginTop: 10, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, overflow: "hidden", alignItems: "stretch" }}>
+        <aside data-models-list style={{ width: 300, flex: "0 0 300px", borderRight: `1px solid ${th.border}`, padding: "10px 8px", maxHeight: 720, overflow: "auto" }}>
+          <div style={{ display: "flex", gap: 5 }}>
+            <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="find a model…" aria-label="find a model" style={{ font: "inherit", fontSize: 11, padding: "4px 8px", border: `1px solid ${th.border}`, borderRadius: 6, flex: 1, minWidth: 0, background: th.panel, color: th.text }} />
+            {[["failing", "failing"], ["held", "held"]].map(([k, l]) => <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly((v) => (v === k ? "" : k))} style={ghost(only === k)}>{l}</button>)}
+          </div>
+          {stages.map(group)}
+          <div style={{ fontSize: 10.5, color: th.sub, marginTop: 10, padding: "0 8px" }}>A red model fails a test for the date; an amber one has rows held by its DQ flags or a warning. The filters show only those.</div>
+        </aside>
+        <div data-models-pane={detail ? "model" : "layer"} style={{ flex: 1, minWidth: 0, padding: "10px 14px", overflow: "auto" }}>
+          {model && model.error && <div data-model-error style={{ fontSize: 12.5, color: th.text }}>{model.error}</div>}
+          {model && !model.error && !detail && <div style={{ fontSize: 12, color: th.sub }}>Reading the model…</div>}
+          {detail && <ModelDetail t={th} model={detail} onBack={onBack} onOpen={onOpen} onColumn={onColumn} onLineage={onLineage} inPane />}
+          {!model && (
+            <div data-layer-table={active}>
+              <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}>
+                <Eyebrow th={th} color={LAYERS[active].fg}>{LAYERS[active].title} · {byStage[active].length}</Eyebrow>
+                <span style={{ fontSize: 11, color: th.sub }}>{LAYERS[active].means} · pick a model on the left to open it in full, or read the layer here</span>
+              </div>
+              <LayerTable th={th} rows={byStage[active].filter(keep)} onOpen={onOpen} />
+            </div>)}
+        </div>
+      </div>
     </div>);
 }
 
@@ -82,7 +203,7 @@ function Logic({ t, logic }) {
     </div>);
 }
 
-export function ModelDetail({ t = {}, model, onBack, onOpen, onColumn }) {
+export function ModelDetail({ t = {}, model, onBack, onOpen, onColumn, onLineage, inPane }) {
   const th = { text: t.text || NAVY, sub: t.sub || "#5a6480", border: t.border || "#dfe3ec", panel: t.panel || "#fff", panel2: t.panel2 || "#f6f7fb" };
   if (!model) return <div style={{ fontSize: 12, color: th.sub, padding: 12 }}>Reading the model…</div>;
   if (model.error) return <div data-model-error style={{ marginTop: 10, fontSize: 12.5, color: th.text }}>{model.error}</div>;
@@ -92,8 +213,9 @@ export function ModelDetail({ t = {}, model, onBack, onOpen, onColumn }) {
   return (
     <div data-model-detail style={{ marginTop: 10 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 11.5, color: th.sub }}>
-        {onBack && <button type="button" onClick={onBack} style={{ font: "inherit", fontSize: 11.5, padding: "3px 10px", border: `1px solid ${th.border}`, borderRadius: 6, background: th.panel, color: th.text, cursor: "pointer" }}>← all models</button>}
-        <Pill t={th} tone="teal">{model.stage === "SRC" ? "file" : model.stage === "STG1" ? "RAW" : model.stage === "DWH" ? "marts" : "staging and intermediate"}</Pill>
+        {onBack && <button type="button" onClick={onBack} style={{ font: "inherit", fontSize: 11.5, padding: "3px 10px", border: `1px solid ${th.border}`, borderRadius: 6, background: th.panel, color: th.text, cursor: "pointer" }}>{inPane ? "← the layer" : "← all models"}</button>}
+        <span data-model-layer={model.stage} style={{ display: "inline-block", fontSize: 10.5, fontWeight: 800, letterSpacing: 0.6, textTransform: "uppercase", padding: "1px 8px", borderRadius: 999, background: `${(LAYERS[model.stage] || LAYERS.STG2).c}22`, color: (LAYERS[model.stage] || LAYERS.STG2).fg, marginRight: 4 }}>{(LAYERS[model.stage] || LAYERS.STG2).title}{model.stage === "STG2" ? ` · ${sublayerOf(model)}` : ""}</span>
+        {onLineage && model.table && <button type="button" data-open-lineage onClick={() => onLineage(model.stage, model.table)} style={{ font: "inherit", fontSize: 11.5, padding: "3px 10px", border: `1px solid ${th.border}`, borderRadius: 6, background: th.panel, color: TEAL, cursor: "pointer", fontWeight: 700 }}>open in lineage ▸</button>}
         {(model.tags || []).map((x) => <Pill key={x} t={th}>{x}</Pill>)}
         {model.business_date && <span>business date <b style={{ fontFamily: MONO, color: th.text }}>{model.business_date}</b></span>}
       </div>
@@ -136,6 +258,8 @@ export function ModelDetail({ t = {}, model, onBack, onOpen, onColumn }) {
     </div>);
 }
 
-export default function Integration360Models({ t, models, model, onOpen, onBack, onColumn }) {
-  return model !== undefined && model !== null && !(model && model.closed) ? <ModelDetail t={t} model={model} onBack={onBack} onOpen={onOpen} onColumn={onColumn} /> : <Catalogue t={t} models={models} onOpen={onOpen} />;
+export default function Integration360Models({ t, models, model, onOpen, onBack, onColumn, onLineage, view, onView, layer, onLayer }) {
+  const m = model !== undefined && model !== null && !(model && model.closed) ? model : null;
+  if (m && (view === "table" || !models || !models.available)) return <ModelDetail t={t} model={m} onBack={onBack} onOpen={onOpen} onColumn={onColumn} onLineage={onLineage} />;
+  return <Catalogue t={t} models={models} model={m} onOpen={onOpen} onBack={onBack} onColumn={onColumn} onLineage={onLineage} view={view || "layers"} onView={onView} layer={layer} onLayer={onLayer} />;
 }
