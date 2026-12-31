@@ -4,6 +4,9 @@ import { DEVSECOPS, DEVSECOPS_SLIDE, DirectPicture, SharedPicture } from "./HubD
 import { CHANNELS_SLIDE, ChannelsDeck } from "./HubChannelsSlide.jsx";
 import { RUNS_SLIDE, RunsDeck } from "./HubRunsSlide.jsx";
 import { BACKFILL_SLIDE, BackfillDeck } from "./HubBackfillSlide.jsx";
+import { STATUS_SLIDE, StatusDeck } from "./HubStatusSlide.jsx";
+import { INFRA_SLIDE, InfraDeck } from "./HubInfraSlide.jsx";
+import { DEVOPS_SLIDE, DevOpsDeck } from "./HubDevOpsSlide.jsx";
 import { DOCS_SLIDES, LoaderFlow, LOADER_GUARANTEES, RegistryStates, REGISTRY_RULES, DbtLayers, ONE_ROW, CODE_GAPS } from "./HubDocsSlides.jsx";
 
 // HubSlides: the business view as a short presentation in four chapters.
@@ -268,21 +271,24 @@ export const BENEFITS = [
   ["New connections plug in", "Another private road: a new script, a new schedule, a new person who knows it.", "Register the system with the hub. Its channel, checks and translation already exist."],
   ["It is governed", "Who owns a feed and what changed when lives in people's heads.", "Owner, rules and every change are recorded; Code Review 360 reviews, Lineage and Impact read the same rules."],
 ];
-export const CHAPTERS = [["problem", "The problem"], ["what", "What it is"], ["how", "CP Integration Hub"], ["benefits", "What you get"], ["appendix", "Appendix"], ["docs", "Documentation"]];
+export const CHAPTERS = [["status", "Where we are"], ["appendix", "Appendix"], ["docs", "Documentation"]];
 
 export const SLIDES = [
-  { key: "without", chapter: "problem", kicker: "The problem today", title: "Without a hub", line: "Every interface is its own job: an RMJ schedule, a cron job, a script, a small application. Each carries its own translation, or none." },
-  { key: "plain", chapter: "what", kicker: "In plain words", title: "The post office for your data", line: "One place every file, message and call passes through on its way from one system to another. It checks, translates, delivers and writes down what happened." },
-  { key: "with", chapter: "how", kicker: "The hub itself", title: "One doorway, four channels", line: "Events, inbound files, APIs and outbound loaders come through one place that validates, translates, reconciles and publishes, and keeps the record." },
-  { key: "doors", chapter: "how", kicker: "The four doors", title: "Four doors, one building", line: "Data arrives four ways: a file dropped on a schedule, a message the instant something happens, a system asking a question, and a file the bank sends out. Each has its own door. Behind every door is the same floor." },
-  { key: "does", chapter: "how", kicker: "Every movement", title: "Five things, to every movement", line: ROLE.line },
-  { key: "governs", chapter: "how", kicker: "Kept under control", title: "One place to change, governed", line: "Contracts, transformations, interface impact and variance live in the hub; Lineage, Impact Analysis and Variance 360 read from it." },
-  { key: "benefits", chapter: "benefits", kicker: "What the business gets", title: "Four things change", line: "Each one is a cost you pay today without noticing, because it is spread across many small jobs and many people." },
+  STATUS_SLIDE,
+  INFRA_SLIDE,
+  DEVOPS_SLIDE,
+  { ...CHANNELS_SLIDE, chapter: "status" },
+  { ...RUNS_SLIDE, chapter: "status" },
+  { ...BACKFILL_SLIDE, chapter: "status" },
+  { key: "without", chapter: "appendix", kicker: "The problem today", title: "Without a hub", line: "Every interface is its own job: an RMJ schedule, a cron job, a script, a small application. Each carries its own translation, or none." },
+  { key: "plain", chapter: "appendix", kicker: "In plain words", title: "The post office for your data", line: "One place every file, message and call passes through on its way from one system to another. It checks, translates, delivers and writes down what happened." },
+  { key: "with", chapter: "appendix", kicker: "The hub itself", title: "One doorway, four channels", line: "Events, inbound files, APIs and outbound loaders come through one place that validates, translates, reconciles and publishes, and keeps the record." },
+  { key: "doors", chapter: "appendix", kicker: "The four doors", title: "Four doors, one building", line: "Data arrives four ways: a file dropped on a schedule, a message the instant something happens, a system asking a question, and a file the bank sends out. Each has its own door. Behind every door is the same floor." },
+  { key: "does", chapter: "appendix", kicker: "Every movement", title: "Five things, to every movement", line: ROLE.line },
+  { key: "governs", chapter: "appendix", kicker: "Kept under control", title: "One place to change, governed", line: "Contracts, transformations, interface impact and variance live in the hub; Lineage, Impact Analysis and Variance 360 read from it." },
+  { key: "benefits", chapter: "appendix", kicker: "What the business gets", title: "Four things change", line: "Each one is a cost you pay today without noticing, because it is spread across many small jobs and many people." },
   { key: "story", chapter: "appendix", kicker: "The story", title: "The Tower and the Hub", line: "An airport that grew one gate at a time, and the control tower that made it an airport. Every part of the picture is a part of the hub." },
   DEVSECOPS_SLIDE,
-  CHANNELS_SLIDE,
-  RUNS_SLIDE,
-  BACKFILL_SLIDE,
   ...DOCS_SLIDES,
 ];
 
@@ -324,7 +330,7 @@ export default function HubSlides({ t, initial }) {
     </div>);
   return (
     <div data-slide={S.key} data-chapter={S.chapter} style={{ border: `1px solid ${border}`, borderRadius: 14, background: panel, overflow: "hidden", marginTop: 14 }}>
-      <div role="tablist" aria-label="chapters" style={{ display: "grid", gridTemplateColumns: CHAPTERS.map((c) => (c[0] === "appendix" ? "minmax(0,.8fr)" : "minmax(0,1fr)")).join(" "), background: NAVY }}>
+      <div role="tablist" aria-label="chapters" style={{ display: "grid", gridTemplateColumns: CHAPTERS.map(() => "minmax(0,1fr)").join(" "), background: NAVY }}>
         {CHAPTERS.map(([ck, cl], k) => { const on = ck === S.chapter, first = SLIDES.findIndex((x) => x.chapter === ck), n = SLIDES.filter((x) => x.chapter === ck).length; return (
           <span key={ck} role="tab" aria-selected={on} tabIndex={0} onClick={() => setI(first)} data-chapter-tab={ck}
             style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", cursor: "pointer", minWidth: 0, color: on ? "#fff" : "#8fa3bb", background: on ? "#16224a" : "transparent", borderBottom: `3px solid ${on ? TEAL : "transparent"}`, fontSize: 11, fontWeight: on ? 800 : 600, letterSpacing: .4, textTransform: "uppercase" }}>
@@ -356,6 +362,9 @@ export default function HubSlides({ t, initial }) {
                 </li>))}
             </ol>
           </div>)}
+        {S.key === "status" && <StatusDeck t={t} />}
+        {S.key === "infra" && <InfraDeck t={t} />}
+        {S.key === "devops" && <DevOpsDeck t={t} />}
         {S.key === "channels" && <ChannelsDeck t={t} initial={initial?.channel} />}
         {S.key === "runs" && <RunsDeck t={t} />}
         {S.key === "backfill" && <BackfillDeck t={t} />}
