@@ -16,6 +16,7 @@ export const STATUS = {
     { id: "devops", name: "DevOps", status: "complete", c: TEAL, items: [
       ["CI/CD image pipeline", "Builds the Airflow and dbt images, scans them for vulnerabilities and fixes what it finds before they ship.", "complete"],
       ["Guardrails and gates", "Every guardrail and every gate in the pipeline: code, tests, security, image and configuration.", "complete"],
+      ["Database as code", "The schema is a Liquibase changelog in the repository: validated, applied and tagged by the same job, then checked against the dbt contracts.", "complete"],
       ["Developer space to OpenShift", "A push from the developer space to GitHub runs all the guardrails, goes to approval and deploys to OpenShift automatically.", "complete"],
     ] },
     { id: "hub", name: "Integration Hub", status: "mixed", c: PURPLE, items: [

@@ -16,7 +16,7 @@ export const DEVSECOPS = {
   stages: [
     ["Intake", ["verify signature", "registered repo?", "check out commit"]],
     ["Stack detection", [".csproj → .NET", "pyproject → Python", "pom / gradle → Java", "Dockerfile → container", "else → scripts"]],
-    ["Policy packs", ["Guardrails 1 · v", "SAST · secrets · SCA · licence", "Guardrails 2 · v", "container · SBOM · signing · IaC", "Performance · v", "load and latency gates"]],
+    ["Policy packs", ["Guardrails 1 · v", "code quality · schema · transformation", "Guardrails 2 · v", "SAST · secrets · container · IaC", "Performance · v", "load and latency gates"]],
     ["Adapters", ["call each BBH stage", "in the shape it expects", "BBH changes a scanner:", "one adapter changes"]],
     ["Evidence", ["PR status checks", "report per repo", "and commit", "exception register", "owner · expiry"]],
   ],
@@ -48,7 +48,7 @@ export function DirectPicture() {
       </g>
       <rect x={120} y={294} width={400} height={64} rx="10" fill={NAVY} />
       <T x={320} y={322} fontSize="14" fontWeight="700" fill="#fff" textAnchor="middle">BBH DevSecOps pipeline</T>
-      <T x={320} y={342} fontSize="11" fill="#a9c1de" textAnchor="middle">SAST · secrets · SCA · container scan · SBOM · signing · gates</T>
+      <T x={320} y={342} fontSize="11" fill="#a9c1de" textAnchor="middle">code quality · schema · transformation · performance · SAST · gates</T>
       <T x={20} y={390} fontSize="11.5" fontWeight="700" fill={NAVY}>A change means 200 pull requests, 200 reviews, 200 chances to drift.</T>
       <T x={20} y={408} fontSize="11.5" fill={MUTE}>Onboarding a repo: days of setup per stack, repeated by every team.</T>
     </svg>);
