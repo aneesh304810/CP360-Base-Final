@@ -391,7 +391,7 @@ export function dateControl(dc) {
   const [label, tone] = DATE_STATE[dc.status] || [dc.status.toLowerCase(), "#5c7c94"], at = (v) => (nyTime(v) ? ` · ${nyTime(v)}` : "");
   const loaded = dc.expected_feeds != null ? `${dc.loaded_feeds ?? 0} of ${dc.expected_feeds} required feeds loaded` : "";
   const say = { WAITING: dc.missing_feeds ? `waiting for ${dc.missing_feeds}` : "", BLOCKED: [dc.blocked_feeds && `held by ${dc.blocked_feeds}`, dc.missing_feeds && `still waiting for ${dc.missing_feeds}`].filter(Boolean).join("; "),
-    READY: `the transformation has not been started${at(dc.ready_at)}`, TRIGGERED: `the transformation was started${at(dc.triggered_at)}`, TRANSFORMED: `the transformation finished${at(dc.completed_at)}`,
+    READY: `the transformation has not been started${nyTime(dc.ready_at) ? `; ready since ${nyTime(dc.ready_at)}` : ""}`, TRIGGERED: `the transformation was started${at(dc.triggered_at)}`, TRANSFORMED: `the transformation finished${at(dc.completed_at)}`,
     TRANSFORM_FAILED: `the transformation failed${at(dc.failed_at)}` }[dc.status] || "";
   return { label, tone, text: [loaded, say].filter(Boolean).join("; ") };
 }
