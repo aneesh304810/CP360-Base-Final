@@ -15,7 +15,7 @@ const theme = (t) => ({ border: t.border || "#d9dee3", sub: t.sub || "#4a5560", 
 export const HOW_TO_CONNECT = {
   store: ["The service's own database. SQLite on a path for a laptop; for shared state the Integration 360 hub schema on Oracle as the store owner.",
     "Form: oracle+oracledb://<store_owner>:<password>@<host>:<port>/<service>. The DBA runs sql/i360_store_schema.sql first; the tables create themselves on first start."],
-  oracle: ["The control connection (stage 1): FILE_SCHEMA_CONFIG, FILE_REGISTRY, DATE_CONTROL, the RAW_* tables and the channel registries, read-only.",
+  oracle: ["The control connection (stage 1): FILE_SCHEMA_CONFIG, FILE_REGISTRY, BBH_BUSINESS_DATE_CONTROL, the RAW_* tables and the channel registries, read-only.",
     "Ask the DBA for a read-only user with SELECT on those tables. Enter host:port/service or the whole oracle+oracledb:// URL; the control and RAW owners go in the two owner fields."],
   staging: ["Stage 2: the STG_* views (held rows and why) and the INT_* tables (rows merged per date). Leave empty if stage 2 lives on the control database.",
     "Same read-only pattern as the control connection; the stage 2 owner goes in the owner field."],

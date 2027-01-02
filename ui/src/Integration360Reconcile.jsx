@@ -382,6 +382,28 @@ export function ReconcileVisual({ correctionsOnly, th, date, days, recon, rules,
     </div>);
 }
 
+const DATE_STATE = { WAITING: ["waiting", "#5c7c94"], BLOCKED: ["blocked", RED], READY: ["ready, not started", "#b8800f"], TRIGGERED: ["started", BLUE], TRANSFORMED: ["transformed", TEAL], TRANSFORM_FAILED: ["transform failed", RED] };
+/** A timestamp the DAG stored in UTC, as New York reads it. */
+const nyTime = (v) => { const d = v ? new Date(/Z$|[+-]\d\d:?\d\d$/.test(String(v)) ? v : `${v}Z`) : null; return d && !isNaN(d) ? `${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(d)} New York` : ""; };
+/** What the ingestion DAG's date control says of a date: {label, tone, text}. dc: its BBH_BUSINESS_DATE_CONTROL row, or null. */
+export function dateControl(dc) {
+  if (!dc || !dc.status) return { label: "no record", tone: "#5c7c94", text: "the ingestion DAG has no row for this date: no file arrived, or the date is before its handoff start" };
+  const [label, tone] = DATE_STATE[dc.status] || [dc.status.toLowerCase(), "#5c7c94"], at = (v) => (nyTime(v) ? ` · ${nyTime(v)}` : "");
+  const loaded = dc.expected_feeds != null ? `${dc.loaded_feeds ?? 0} of ${dc.expected_feeds} required feeds loaded` : "";
+  const say = { WAITING: dc.missing_feeds ? `waiting for ${dc.missing_feeds}` : "", BLOCKED: [dc.blocked_feeds && `held by ${dc.blocked_feeds}`, dc.missing_feeds && `still waiting for ${dc.missing_feeds}`].filter(Boolean).join("; "),
+    READY: `the transformation has not been started${at(dc.ready_at)}`, TRIGGERED: `the transformation was started${at(dc.triggered_at)}`, TRANSFORMED: `the transformation finished${at(dc.completed_at)}`,
+    TRANSFORM_FAILED: `the transformation failed${at(dc.failed_at)}` }[dc.status] || "";
+  return { label, tone, text: [loaded, say].filter(Boolean).join("; ") };
+}
+/** The day's line. A service that does not send the field draws nothing. */
+export function DateControlLine({ th, recon }) {
+  if (!recon || recon.date_control_read === undefined) return null;
+  const box = { marginTop: 12, background: th.panel, border: `1px solid ${th.border}`, borderRadius: 10, padding: "8px 14px", fontSize: 11.5, color: th.text };
+  if (!recon.date_control_read) return <div data-date-control="unread" style={{ ...box, color: th.sub }}><b>Date control</b> could not be read: check that the control user can select from BBH_BUSINESS_DATE_CONTROL.</div>;
+  const c = dateControl(recon.date_control);
+  return <div data-date-control={(recon.date_control && recon.date_control.status) || "none"} style={{ ...box, borderLeft: `4px solid ${c.tone}` }}><b>Date control</b> <b style={{ color: c.tone, margin: "0 6px" }}>{c.label}</b><span style={{ color: th.sub }}>{c.text}</span></div>;
+}
+
 const PERIOD_STATE = { ok: ["reconciled", TEAL], held: ["rows held", "#b8800f"], short: ["rows did not arrive", "#b8800f"], waiting: ["waiting for files", "#5c7c94"], gap: ["needs a look", RED] };
 const STATE_RANK = ["ok", "held", "short", "waiting", "gap"];
 const total = (list, k) => { const v = list.map((r) => r[k]).filter((x) => x != null); return v.length ? v.reduce((a, x) => a + Number(x), 0) : null; };
@@ -409,7 +431,7 @@ export function PeriodSummary({ th, period, data, keepDag = () => true, only, on
     <>
       <div data-recon-period-says style={{ marginBottom: 6 }}>{all.length ? `${all.length} business date${all.length === 1 ? "" : "s"}: ${says}. Click a date to open its flow.` : "no business date in the period for this pipeline"}</div>
       {rows.length > 0 && <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, color: th.text }}>
-        <thead><tr style={{ color: th.sub }}>{["Business date", "Files arrived", "Promised", "Loaded", "Held", "Landed", "Status", "What to look at"].map((h, i) => <th key={h} style={{ fontWeight: 700, padding: "4px 8px", textAlign: i > 0 && i < 6 ? "right" : "left", borderBottom: `1px solid ${th.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+        <thead><tr style={{ color: th.sub }}>{["Business date", "Files arrived", "Promised", "Loaded", "Held", "Landed", ...(data.date_control_read ? ["Date control"] : []), "Status", "What to look at"].map((h, i) => <th key={h} style={{ fontWeight: 700, padding: "4px 8px", textAlign: i > 0 && i < 6 ? "right" : "left", borderBottom: `1px solid ${th.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
         <tbody>{rows.map((d) => { const st = PERIOD_STATE[d.state]; const what = [...d.gaps.map(gapText), ...d.short]; const open = onDay && canOpen(d.business_date); return (
           <tr key={d.business_date} data-period-date={d.business_date} data-period-state={d.state} style={{ borderBottom: `1px solid ${th.border}` }}>
             <td style={{ ...cell, whiteSpace: "nowrap" }}>{open ? <button type="button" onClick={() => onDay(d.business_date)} style={{ font: "inherit", fontFamily: MONO, fontWeight: 700, color: BLUE, background: "none", border: 0, padding: 0, cursor: "pointer" }}>{d.business_date}</button> : <span style={{ fontFamily: MONO }}>{d.business_date}</span>}{d.day !== "business" ? <span style={{ color: th.sub }}> {d.day}</span> : null}</td>
@@ -418,13 +440,14 @@ export function PeriodSummary({ th, period, data, keepDag = () => true, only, on
             <td style={{ ...num, color: d.gaps.some((g) => g.kind === "rows") ? RED : th.text }}>{val(d.loaded)}</td>
             <td style={{ ...num, color: d.held ? RED : th.text }}>{val(d.held)}</td>
             <td style={num}>{val(d.landed)}</td>
+            {data.date_control_read ? (() => { const c = dateControl(d.date_control); return <td data-period-control={(d.date_control && d.date_control.status) || "none"} title={c.text} style={{ ...cell, color: c.tone, whiteSpace: "nowrap" }}>{c.label}</td>; })() : null}
             <td style={{ ...cell, fontWeight: 700, color: st[1], whiteSpace: "nowrap" }}>{st[0]}</td>
             <td style={cell} title={what.join("\n") || undefined}>{what.length ? `${what.slice(0, 3).join(", ")}${what.length > 3 ? ` and ${what.length - 3} more` : ""}` : d.held ? `${n(d.held)} rows held in staging` : d.waiting.length ? `${d.waiting.length} file${d.waiting.length === 1 ? "" : "s"} still to come` : ""}</td>
           </tr>); })}</tbody>
-        <tfoot><tr data-period-total style={{ fontWeight: 700 }}><td style={cell}>Total</td><td style={num}>{total(rows, "arrived")} of {total(rows, "expected")}</td><td style={num}>{val(total(rows, "promised"))}</td><td style={num}>{val(total(rows, "loaded"))}</td><td style={num}>{val(total(rows, "held"))}</td><td style={num}>{current ? "" : val(total(rows, "landed"))}</td><td /><td /></tr></tfoot>
+        <tfoot><tr data-period-total style={{ fontWeight: 700 }}><td style={cell}>Total</td><td style={num}>{total(rows, "arrived")} of {total(rows, "expected")}</td><td style={num}>{val(total(rows, "promised"))}</td><td style={num}>{val(total(rows, "loaded"))}</td><td style={num}>{val(total(rows, "held"))}</td><td style={num}>{current ? "" : val(total(rows, "landed"))}</td>{data.date_control_read ? <td /> : null}<td /><td /></tr></tfoot>
       </table></div>}
       {rows.length === 0 && all.length > 0 && <div>no date with a gap or a held row</div>}
-      <div style={{ fontSize: 10.5, marginTop: 6 }}>A dot is a count that was not read.{current ? " Landed is the target rows updated on or after the date, so it is not added up." : ""}{(data.unreadable || []).length ? <span data-period-unreadable style={{ color: RED }}> Could not be read: {data.unreadable.join(", ")}.</span> : null}</div>
+      <div style={{ fontSize: 10.5, marginTop: 6 }}>A dot is a count that was not read.{current ? " Landed is the target rows updated on or after the date, so it is not added up." : ""}{(data.unreadable || []).length ? <span data-period-unreadable style={{ color: RED }}> Could not be read: {data.unreadable.join(", ")}.</span> : null}{data.date_control_read === false ? <span data-period-control-unread style={{ color: RED }}> Date control could not be read.</span> : null}</div>
     </>));
 }
 
@@ -489,6 +512,7 @@ export default function Integration360Reconcile({ period = "day", periodData, on
       </div>
       {filters}
       {periodTable}
+      {!whole && <DateControlLine th={th} recon={recon} />}
       <ReconcileVisual correctionsOnly={whole} th={th} date={date} days={days} recon={recon} rules={rules} corrections={corrections} hist={hist} onOpen={onOpen} onDate={onDate} only={only} pipe={pipe} pipelines={pipelines} />
       <div data-reconcile-tiles style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0,1fr))", gap: 10, marginTop: 12 }}>
         {tile("Corrections", n(rows.filter((r) => keepDag(r.dag_id)).length), `${summary.filter((s2) => keepDag(s2.dag_id)).length} pipeline${summary.length === 1 ? "" : "s"}`)}
@@ -508,6 +532,7 @@ export default function Integration360Reconcile({ period = "day", periodData, on
       </div>
       {filters}
       {periodTable}
+      {!whole && <DateControlLine th={th} recon={recon} />}
       {!whole && date && <ReconciliationForDate th={th} date={date} recon={recon && recon.rows ? { ...recon, rows: recon.rows.filter((r) => keepDag(r.dag_id) && (!only || r.ok === false)) } : recon} hist={hist} onOpen={onOpen} />}
       {!whole && date && <TransformationRules th={th} date={date} rules={rules && rules.pipelines ? { ...rules, pipelines: rules.pipelines.filter((p) => keepDag(p.dag_id)) } : rules} onOpen={onOpen} />}
       <div data-reconcile-tiles style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0,1fr))", gap: 10, marginTop: 10 }}>

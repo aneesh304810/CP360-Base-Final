@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Integration360Console from "../src/Integration360Console.jsx";
 import Integration360TimeTravel, { versionsOf, changeFeed } from "../src/Integration360TimeTravel.jsx";
-import { pipelineGroups } from "../src/Integration360Reconcile.jsx";
+import { pipelineGroups, dateControl, DateControlLine } from "../src/Integration360Reconcile.jsx";
 import { businessDates, reconcilePeriod, syntheticHistory, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur } from "../src/integration360History.js";
 import { pipelineView, PIPELINES } from "../src/hubPipelines.js";
 import { placeTask, caseFromFinding, caseFromVerdict, withLiveDags, mergeLive } from "../src/integration360Api.js";
@@ -259,6 +259,17 @@ ok(/data-flow-verdict="amber"/.test(day) && !/>reconciled</.test(day) && /landed
     { business_date: "2026-11-24", day: "business", state: "ok", pipelines: [pp({})] }] };
   const per = (query, reconPeriod = sumFix) => renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", ...query }, history: sharedHist, live: { dags: {} }, reconcile: sharedCorr, recon: sharedRecon, reconPeriod, rules: { pipelines: [] } }} />);
   const monthly = per({});
+  // the ingestion DAG's own date control, beside the verdict
+  const ctl = (status, o) => ({ status, expected_feeds: 40, loaded_feeds: 40, missing_feeds: "", blocked_feeds: "", ...o });
+  const withCtl = per({}, { ...sumFix, date_control_read: true, dates: sumFix.dates.map((d, i) => ({ ...d, date_control: [ctl("WAITING", { loaded_feeds: 38, missing_feeds: "A, B" }), ctl("BLOCKED"), ctl("READY"), null, ctl("TRANSFORMED")][i] })) });
+  ok(["WAITING", "BLOCKED", "READY", "TRANSFORMED", "none"].every((x) => withCtl.includes(`data-period-control="${x}"`)) && />Date control</.test(withCtl) && />ready, not started</.test(withCtl) && />no record</.test(withCtl), "Month shows each date's own control status, and says when there is no row");
+  ok((withCtl.match(/<thead>.*?<\/thead>/s)[0].match(/<th /g) || []).length === (withCtl.match(/<tr data-period-total.*?<\/tr>/s)[0].match(/<td/g) || []).length, "the total row has a cell for every column");
+  ok(!/>Date control</.test(monthly) && /Date control could not be read/.test(per({}, { ...sumFix, date_control_read: false })), "an older service draws no column, and an unread table says so");
+  const line = (r) => renderToStaticMarkup(<DateControlLine th={t} recon={r} />);
+  ok(line({ rows: [] }) === "" && /data-date-control="unread"/.test(line({ date_control_read: false })) && /data-date-control="none"/.test(line({ date_control_read: true, date_control: null })), "the day's line: nothing, not readable, no row");
+  ok(/38 of 40 required feeds loaded; waiting for A, B/.test(dateControl(ctl("WAITING", { loaded_feeds: 38, missing_feeds: "A, B" })).text) && /held by ACCOUNTS=QUARANTINED/.test(dateControl(ctl("BLOCKED", { blocked_feeds: "ACCOUNTS=QUARANTINED" })).text)
+    && /has not been started/.test(dateControl(ctl("READY")).text) && /failed · Dec 17, 12:30 AM New York/.test(dateControl(ctl("TRANSFORM_FAILED", { failed_at: "2026-12-17T05:30:00" })).text.replace(/\u202f/g, " ")), "each status says what it means, with UTC stamps in New York time");
+  ok(["visual", "table"].every((rv) => /data-date-control="READY"/.test(renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { view: "reconcile", period: "day", end: "2026-11-26", rv }, history: sharedHist, live: { dags: {} }, reconcile: sharedCorr, recon: { ...sharedRecon, date_control_read: true, date_control: ctl("READY") }, rules: { pipelines: [] } }} />))), "the day shows it in both views");
   ok(/data-recon-period="month"/.test(monthly) && (monthly.match(/data-period-date=/g) || []).length === 5 && !/data-recon-flow|data-recon-rulesbar/.test(monthly) && /data-recon-grid/.test(monthly), "Month shows a row per business date in place of the flow, and keeps the corrections");
   ok(/5 business dates: 1 needs a look · 1 waiting for files · 1 rows did not arrive · 1 rows held · 1 reconciled/.test(monthly) && /5 rows not merged: stg_x/.test(monthly) && /EOD_POSITIONS 4 rows short, TAXLOTS quarantined \(E1\), LOTS2 not arrived/.test(monthly) && /2 files still to come/.test(monthly) && /7 rows held in staging/.test(monthly), "each date says what to look at");
   ok(/data-period-total[^>]*>.*?9 of 12<.*?5,000<.*?4,996</.test(monthly) && /not added up/.test(monthly) && /Could not be read: POSITION_SUMMARY/.test(monthly), "the total adds the rows, leaves a current-state target out, and names what could not be read");

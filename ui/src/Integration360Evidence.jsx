@@ -85,9 +85,9 @@ export default function Integration360Evidence({ t = {}, evidence, mdUrl, onPrin
 
       <Section th={th} title="Date control" sub="how the hub gated and closed the date" source={src.date_control} attr="data-evidence-datecontrol">
         {dc ? <div style={{ fontSize: 11.5, color: th.text, display: "flex", gap: 16, flexWrap: "wrap" }}>
-          <span>status <b style={{ fontFamily: MONO }}>{dc.status}</b></span><span>SLA cut-off <b style={{ fontFamily: MONO }}>{hm(dc.sla_cutoff)}</b></span><span>triggered <b style={{ fontFamily: MONO }}>{hm(dc.triggered_at) || "not yet"}</b></span>
-          <span>completed <b style={{ fontFamily: MONO }}>{hm(dc.completed_at) || "not yet"}</b></span><span>ingestion run <span style={{ fontFamily: MONO }}>{dc.ingestion_run_id || ""}</span></span><span>transformation run <span style={{ fontFamily: MONO }}>{dc.transformation_run_id || ""}</span></span>
-        </div> : <div style={{ fontSize: 11.5, color: th.sub }}>DATE_CONTROL was not readable when this was generated.</div>}
+          <span>status <b style={{ fontFamily: MONO }}>{dc.status}</b></span>{dc.expected_feeds != null && <span data-evidence-feeds>feeds loaded <b style={{ fontFamily: MONO }}>{dc.loaded_feeds} of {dc.expected_feeds}</b></span>}{dc.missing_feeds && <span>missing <b style={{ fontFamily: MONO }}>{dc.missing_feeds}</b></span>}{dc.blocked_feeds && <span>blocked <b style={{ fontFamily: MONO }}>{dc.blocked_feeds}</b></span>}{dc.sla_cutoff && <span>SLA cut-off <b style={{ fontFamily: MONO }}>{hm(dc.sla_cutoff)}</b></span>}<span>triggered <b style={{ fontFamily: MONO }}>{hm(dc.triggered_at) || "not yet"}</b></span>
+          {dc.failed_at ? <span>failed <b style={{ fontFamily: MONO }}>{hm(dc.failed_at)}</b></span> : <span>completed <b style={{ fontFamily: MONO }}>{hm(dc.completed_at) || "not yet"}</b></span>}{dc.ingestion_run_id && <span>ingestion run <span style={{ fontFamily: MONO }}>{dc.ingestion_run_id}</span></span>}<span>transformation run <span style={{ fontFamily: MONO }}>{dc.transformation_run_id || ""}</span></span>
+        </div> : <div style={{ fontSize: 11.5, color: th.sub }}>No date control row for the date, or the table was not readable, when this was generated.</div>}
       </Section>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
