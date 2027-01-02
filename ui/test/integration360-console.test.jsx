@@ -94,6 +94,18 @@ const liveGraph = { available: true, manifest_hash: "abc123def456", business_dat
     { from: "STG2:STG_CASH_ACTIVITY:CURRENCY_CODE", to: "DWH:HOLDING_CASH:CURRENCY", kind: "phys", label: "", transform: "" }],
   stats: { chains: 1, masters: 1, fan_in: 0, targets: 1 } };
 const linLive = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage" }, lineage: { swp_cash_processing: liveGraph } }} />);
+{
+  // "open in lineage" on a model this pipeline does not use: its own lineage or the reason there is none, never a blank picture
+  const star = { ...liveGraph, focus: null, nodes: [{ id: "STG2:INT_TRADE:ID", stage: "STG2", table: "INT_TRADE", column: "ID", status: "mapped" }, { id: "DWH:BBH_OPEN_TRADE_STAR:ID", stage: "DWH", table: "BBH_OPEN_TRADE_STAR", column: "ID", status: "mapped" }], edges: [{ from: "STG2:INT_TRADE:ID", to: "DWH:BBH_OPEN_TRADE_STAR:ID", kind: "direct" }] };
+  const k = "swp_cash_processing:bbh_open_trade_star", detail = { name: "bbh_open_trade_star", reads: ["int_trade"], read_by: [], unresolved: "no compiled SQL in the manifest" };
+  const at = (lineage, model, lt = "DWH:BBH_OPEN_TRADE_STAR") => renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-cash", tab: "lineage", m: "bbh_open_trade_star", lt }, lineage: { swp_cash_processing: liveGraph, ...lineage }, model: model ? { [k]: model } : {} }} />);
+  const drawn = at({ [k]: star }, { ...detail, unresolved: null });
+  ok(/data-other-table="drawn"/.test(drawn) && /no column link connects it to/.test(drawn) && /data-table="DWH:BBH_OPEN_TRADE_STAR"/.test(drawn) && /data-table="STG2:INT_TRADE"/.test(drawn), "a table outside the pipeline's graph is drawn from its own model's graph");
+  const none = at({ [k]: { ...star, nodes: [], edges: [] } }, detail);
+  ok(/data-other-table="none"/.test(none) && /Why: no compiled SQL in the manifest\./.test(none) && /Reads:.*int_trade/.test(none) && !/0 tables/.test(none) && /data-table="/.test(none), "when its columns cannot be traced the page says why, and what it reads, over the pipeline's own picture");
+  const n0 = liveGraph.nodes[0], own = at({}, null, `${n0.stage}:${n0.table}`.toLowerCase());
+  ok(!/data-other-table/.test(own) && !/0 tables/.test(own), "a table the pipeline holds opens as before, whatever its case");
+}
 ok(/data-live-lineage/.test(linLive) && /LIVE · dbt manifest abc123de/.test(linLive) && /3 rows held/.test(linLive) && /1 tests warning/.test(linLive) && /resolved at table level only/.test(linLive),
   "the Lineage tab with a live graph: the manifest chip, the day's counts, the unresolved note", linLive.slice(0, 300));
 ok(/data-wires=/.test(linLive) && /STG_CASH_ACTIVITY/.test(linLive) && /HOLDING_CASH/.test(linLive) && /data-failed="STG2:STG_CASH_ACTIVITY:CURRENCY_CODE"/.test(linLive) && /data-lineage-focus/.test(linLive) && /MISSING_CURRENCY_CODE/.test(linLive) && /accepted_values_currency/.test(linLive),

@@ -44,7 +44,10 @@ export const integration360Api = {
   note: (n) => _call("/integration360/note", { method: "POST", body: n }),
   models: (dag, q = {}) => _call(`/integration360/lineage/${encodeURIComponent(dag)}/models${q.business_date ? `?date=${q.business_date}` : ""}`),
   model: (dag, name, q = {}) => _call(`/integration360/lineage/${encodeURIComponent(dag)}/model/${encodeURIComponent(name)}${q.business_date ? `?date=${q.business_date}` : ""}`),
-  lineage: (dag, q = {}) => _call(`/integration360/lineage/${encodeURIComponent(dag)}${q.business_date ? `?date=${q.business_date}` : ""}`),
+  lineage: (dag, q = {}) => {
+    const s = [["date", q.business_date], ["pipeline", q.pipeline], ["model", q.model]].filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+    return _call(`/integration360/lineage/${encodeURIComponent(dag)}${s ? `?${s}` : ""}`);
+  },
   corrections: (dag, business_date, days = 400) => _call(`/integration360/corrections?days=${days}${dag ? `&dag_id=${encodeURIComponent(dag)}` : ""}${business_date ? `&date=${business_date}` : ""}`),
   filesSummary: (days = 31, to) => _call(`/integration360/files/summary?days=${days}${to ? `&to=${to}` : ""}`),
   cost: (days = 31, to) => _call(`/integration360/cost?days=${days}${to ? `&to=${to}` : ""}`),

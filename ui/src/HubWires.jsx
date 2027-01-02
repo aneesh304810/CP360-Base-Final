@@ -137,6 +137,14 @@ export function chainOf(graph, key) {
   return { ...graph, nodes: graph.nodes.filter((n) => ids.has(n.id)), edges: graph.edges.filter((e) => ids.has(e.from) && ids.has(e.to)) };
 }
 
+/** The graph's own key for a STAGE:TABLE asked for from elsewhere (upper or lower case), or null when the graph does not hold that table. */
+export function tableKey(graph, key) {
+  if (!key) return null;
+  if (key === "all") return key;
+  const n = ((graph && graph.nodes) || []).find((x) => `${x.stage}:${x.table}`.toLowerCase() === String(key).toLowerCase());
+  return n ? `${n.stage}:${n.table}` : null;
+}
+
 /** The main tables to pick from on a big graph: the source tables (the files) and the targets (the marts), each with
  * what its chain holds and whether anything in it is wrong. */
 export function subjects(graph, focus) {
@@ -226,7 +234,8 @@ export default function HubWires({ t, graph, failed, title, subjectInit, foldIni
   const toggleLane = (key) => setFolded((f) => { const next = new Set(f); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const [subject, setSubject] = useState(() => {
     if (!big) return "all";
-    if (subjectInit !== undefined) return subjectInit;             // a deep link or a test says where to start
+    const asked = tableKey(graph, subjectInit);                    // a deep link or a test says where to start; a table this graph does not hold is never drawn as an empty picture
+    if (asked) return asked;
     const hit = [...subj.sources, ...subj.targets].find((x) => x.failed);
     return hit ? hit.key : null;                                  // the failed column's chain, else the picker
   });
@@ -294,7 +303,7 @@ export default function HubWires({ t, graph, failed, title, subjectInit, foldIni
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "9px 12px", borderBottom: `1px solid ${border}` }}>
         <span style={eyebrow}>{title || "Where it lands"}</span>
         <span style={{ fontSize: 10.5, color: sub }}>{L.boxes.length} tables · {total} column links · <b style={{ color: transformed ? "#e67e22" : "#159943" }}>{transformed} transformed</b></span>
-        {failedNode && <span data-failed={failed} style={{ fontSize: 10.5, fontWeight: 800, color: "#fff", background: "#c1113a", borderRadius: 3, padding: "1px 8px", fontFamily: MONO }}>✖ {label(failedNode)} failed here</span>}
+        {failedNode && <span data-failed={failed} style={{ fontSize: 10.5, fontWeight: 800, color: "#fff", background: "#c1113a", borderRadius: 3, padding: "1px 8px", fontFamily: MONO }}>✖ {failedNode.status === "absent" ? `${failedNode.table} has not arrived for this date` : `${label(failedNode)} failed here`}</span>}
         {focus && !failedNode && <span style={{ fontSize: 10.5, color: sub }}>tracing <span style={{ fontFamily: MONO }}>{byId[focus] ? label(byId[focus]) : focus}</span></span>}
         <button type="button" onClick={() => setOnlyX((v) => !v)} aria-pressed={onlyX} style={{ ...ghost, ...(onlyX ? { background: "#e67e22", borderColor: "#e67e22", color: "#fff" } : {}) }}>only transformed</button>
         <button type="button" onClick={exportCsv} style={ghost}>⤓ export CSV</button>
@@ -468,7 +477,7 @@ export default function HubWires({ t, graph, failed, title, subjectInit, foldIni
                 <span style={{ fontSize: 9.5, fontWeight: 800, color: "#fff", background: h.op.c, borderRadius: 3, padding: "1px 7px" }}>{h.op.label}</span>
                 <div style={{ fontSize: 9.5, color: sub, fontFamily: MONO, marginTop: 2 }}>{h.label || (h.op.transformed ? "" : "0 operations")}</div>
               </span>
-              <span style={{ fontFamily: MONO, fontSize: 10.5, color: bad ? "#c1113a" : text }}>→ {h.to.table}.<b>{h.to.column}</b>{bad && h.to.id === failed ? "  ✖ failed here" : ""}
+              <span style={{ fontFamily: MONO, fontSize: 10.5, color: bad ? "#c1113a" : text }}>→ {h.to.table}.<b>{h.to.column}</b>{bad && h.to.id === failed ? (h.to.status === "absent" ? "  ✖ not arrived" : "  ✖ failed here") : ""}
                 {h.transform && <div style={{ fontFamily: "inherit", fontSize: 10.5, color: sub, fontWeight: 400 }}>{h.transform}</div>}</span>
             </div>);
         })}

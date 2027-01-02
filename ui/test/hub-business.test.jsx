@@ -227,6 +227,8 @@ console.log("-- a graph the size of the deployed lineage");
      "with nothing failed, the tab opens on the sidebar and a prompt: nothing chosen, no picture yet");
   const chosen = renderToStaticMarkup(<HubWires t={tLight} graph={quiet} failed={null} subjectInit="SRC:TAXLOTS" />);
   ok(/TAXLOTS: \d+ tables, \d+ columns/.test(chosen) && /<svg /.test(chosen) && !/data-table="SRC:ACCOUNTS"/.test(chosen) && /data-table="SRC:TAXLOTS"/.test(chosen), "picking TAXLOTS draws its chain and not ACCOUNTS");
+  const ghost = renderToStaticMarkup(<HubWires t={tLight} graph={g} failed={g.focus} subjectInit="DWH:NOT_HERE" />);
+  ok(!/NOT_HERE|>0 tables/.test(ghost) && /data-subject="SRC:ACCOUNTS" data-subject-failed="1" aria-pressed="true"/.test(ghost), "a table the graph does not hold is not drawn as an empty picture");
   const d = drillInto(g, "STG2:stg_accounts");
   ok(d.nodes.filter((n) => n.table === "stg_accounts").length === 26 && d.edges.every((e) => e.from.includes(":stg_accounts:") || e.to.includes(":stg_accounts:")) && new Set(d.nodes.map((n) => n.table)).size >= 3 && d.nodes.length < 120,
      `drilling into a table keeps its columns and only the columns wired to them: ${d.nodes.length} columns, ${d.edges.length} links, ${new Set(d.nodes.map((n) => n.table)).size} tables`);

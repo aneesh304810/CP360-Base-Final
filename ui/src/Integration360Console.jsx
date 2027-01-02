@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import { PIPELINES, CHANNELS, CHANNEL_ORDER, statusOf, STATUS_COLOR, STATUS_WORD, pipelineView } from "./hubPipelines.js";
 import { integration360Api, withLiveDags, caseFromVerdict } from "./integration360Api.js";
 import { PipelineHeader, RunDetail, useLiveCases, Chip, Dot, H } from "./HubBusiness.jsx";
-import HubWires from "./HubWires.jsx";
+import HubWires, { tableKey } from "./HubWires.jsx";
 import { FlowStrip, DagStrip } from "./HubBusiness.jsx";
 import LiveDag, { derivationOf } from "./LiveDag.jsx";
 import Integration360Files from "./Integration360Files.jsx";
@@ -495,6 +495,39 @@ function useModels(p, tab, date, modelsInit, modelInit, name) {
   return { models, model: name ? model : null };
 }
 
+/** A table opened from the Models tab that this pipeline's graph does not hold: that model's own graph, and what the manifest says it reads. */
+function useTableLineage(p, base, lt, m, date, lineageInit, modelInit) {
+  const name = m || (lt ? lt.split(":").slice(1).join(":") : null), key = `${p.dag_id}:${name}`;
+  const missing = !!(base && base.available && lt && lt !== "all" && !tableKey(base, lt));
+  const [got, setGot] = useState(lineageInit && missing ? { key, graph: lineageInit[key] || null, model: (modelInit && modelInit[key]) || null } : null);
+  useEffect(() => {
+    if (!missing || lineageInit) return undefined;
+    let on = true;
+    const none = () => null, q = date ? { business_date: date } : {};
+    integration360Api.model(p.dag_id, name, q).catch(none).then((model) => integration360Api.lineage(p.dag_id, { ...q, model: (model && model.name) || name }).catch(none).then((graph) => { if (on) setGot({ key, graph, model }); }));
+    return () => { on = false; };
+  }, [missing, key, date]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!missing) return null;
+  const mine = got && got.key === key ? got : null;
+  return { table: lt.split(":").slice(1).join(":"), reading: !mine, graph: mine && mine.graph && tableKey(mine.graph, lt) ? mine.graph : null, model: mine && mine.model };
+}
+
+/** Says why the picture is not this pipeline's, and at table level what the model reads and feeds. */
+function OtherTable({ th, p, other, go }) {
+  const d = other.model, link = (x) => <button key={x} type="button" onClick={() => go({ tab: "models", m: x, lt: null })} style={{ font: "inherit", fontFamily: MONO, border: 0, background: "none", color: TEAL, cursor: "pointer", padding: "0 6px 0 0" }}>{x}</button>;
+  const linked = other.graph && other.graph.edges.length > 0;
+  return (
+    <div data-other-table={other.graph ? "drawn" : other.reading ? "reading" : "none"} style={{ border: `1px solid ${th.border}`, borderLeft: `4px solid ${AMBER}`, borderRadius: 8, background: th.panel, padding: "9px 12px", marginBottom: 8, fontSize: 12, lineHeight: 1.55, color: th.text }}>
+      <b style={{ fontFamily: MONO }}>{other.table}</b> is in the dbt project, but no column link connects it to the {p.name} tables.{" "}
+      {other.reading ? "Reading its own lineage…" : linked ? "Its own lineage is drawn below." : other.graph ? "No column link was found for it, so only its columns are drawn below." : `Its columns could not be traced, so there is nothing to draw for it. The ${p.name} lineage is below.`}
+      {!other.reading && d && d.unresolved ? <div>Why: {d.unresolved}.</div> : null}
+      {d && (d.reads || []).length ? <div>Reads: {d.reads.map(link)}</div> : null}
+      {d && (d.read_by || []).length ? <div>Read by: {d.read_by.map(link)}</div> : null}
+      {!other.reading && !d && !other.graph ? <div>The dbt manifest Integration 360 read does not name this table.</div> : null}
+      <button type="button" onClick={() => go({ lt: null, m: null })} style={{ font: "inherit", fontSize: 11.5, border: 0, background: "none", color: BLUE, cursor: "pointer", padding: 0, marginTop: 2 }}>show only the {p.name} lineage</button>
+    </div>);
+}
+
 function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindings, go, crumbs, lineageInit, dagInit, filesInit, timelineInit, modelsInit, modelInit, q }) {
   const view = useMemo(() => pipelineView(p), [p]);
   const ttDate = (q && q.td && allDates.includes(q.td)) ? q.td : allDates[allDates.length - 1];
@@ -505,10 +538,19 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
   // the live column lineage from Integration 360: the manifest's edges with the day's held rows, failing tests, file state and drift on the columns
   const modelsData = useModels(p, tab, hist[p.id] && hist[p.id].length ? hist[p.id][hist[p.id].length - 1].business_date : null, modelsInit, modelInit, q && q.m);
   const [lineage, setLineage] = useState(lineageInit && p.dag_id ? lineageInit[p.dag_id] || null : null);
+  // the last date with files: a date whose files are not due yet would mark every one of them as a problem
+  const own = (hist[p.id] || []).filter((r) => r.status && r.status !== "none" && !r.illustrative);
+  const lineageDate = lastFileDate(hist, allDates[allDates.length - 1], [p]) || (own.length ? own[own.length - 1].business_date : null);
   useEffect(() => {
-    if (tab !== "lineage" || !p.dag_id || lineage || lineageInit) return;
-    integration360Api.lineage(p.dag_id).then((g) => setLineage(g && g.available && g.nodes && g.nodes.length ? g : { available: false })).catch(() => setLineage({ available: false }));
-  }, [tab, p.dag_id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (tab !== "lineage" || !p.dag_id || lineageInit) return undefined;
+    let on = true;
+    setLineage(null);
+    // by pipeline: eleven of them share one ingestion DAG, and the DAG alone answers with the first one's models
+    integration360Api.lineage(p.dag_id, { pipeline: p.id, ...(lineageDate ? { business_date: lineageDate } : {}) }).then((g) => { if (on) setLineage(g && g.available && g.nodes && g.nodes.length ? g : { available: false }); }).catch(() => { if (on) setLineage({ available: false }); });
+    return () => { on = false; };
+  }, [tab, p.id, lineageDate]); // eslint-disable-line react-hooks/exhaustive-deps
+  const other = useTableLineage(p, tab === "lineage" ? lineage : null, q && q.lt, q && q.m, lineageDate, lineageInit, modelInit);
+  const drawn = (other && other.graph) || lineage;
   const rows = (hist[p.id] || []).slice(-20);
   const L = live ? ((live.pipelines || {})[p.id] || (live.dags && p.dag_id ? live.dags[p.dag_id] : null)) : null;
   const status = L ? L.status : rows[rows.length - 1] ? (rows[rows.length - 1].status === "none" ? statusOf(p) : rows[rows.length - 1].status) : statusOf(p);
@@ -601,7 +643,8 @@ function PipelineLevel({ t, th, p, tab, hist, allDates, live, findings, setFindi
               (lineage.summary && lineage.summary[k]) ? <Chip key={k} bg={c === RED ? "#fae0e2" : "#fdf1d8"} fg={c === RED ? RED : "#b8800f"}>{lineage.summary[k]} {l}</Chip> : null)}
             {lineage.summary && lineage.summary.unresolved_models && lineage.summary.unresolved_models.length > 0 && <span>· {lineage.summary.unresolved_models.length} model(s) resolved at table level only</span>}
           </div>
-          <HubWires t={t} graph={lineage} failed={lineage.focus || null} subjectInit={q && q.lt ? q.lt : undefined} title={`${p.name}: the columns, with ${lineage.business_date}'s bad data on them`} />
+          {other && <OtherTable th={th} p={p} other={other} go={go} />}
+          <HubWires key={`${other && other.graph ? other.table : p.id}:${(q && q.lt) || ""}`} t={t} graph={drawn} failed={drawn.focus || null} subjectInit={q && q.lt ? q.lt : undefined} title={`${other && other.graph ? other.table : p.name}: the columns, with ${drawn.business_date}'s bad data on them`} />
           {lineage.focus && (() => { const n = lineage.nodes.find((x) => x.id === lineage.focus); return n ? (
             <div data-lineage-focus style={{ marginTop: 8, fontSize: 12, color: th.text }}>
               <b style={{ fontFamily: MONO }}>{n.table}.{n.column}</b>{n.bad ? <> · <span style={{ color: RED }}>{n.bad.toLocaleString()} rows held</span>{n.reason ? <span style={{ color: th.sub }}> ({n.reason})</span> : null}</> : null}
