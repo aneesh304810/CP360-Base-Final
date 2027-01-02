@@ -7,7 +7,8 @@ import HubQuarantine from "./HubQuarantine.jsx";
 import { PLAYS } from "./hubErrorPlays.js";
 import { ROLE, SEVERITY_COLOR, businessMarkdown } from "./hubBusiness.js";
 import { PIPELINES, CHANNELS, byChannel, counts, statusOf, STATUS_COLOR, STATUS_WORD, pipelineView } from "./hubPipelines.js";
-import { integration360Api, mergeLive, caseFromFinding, caseFromVerdict } from "./integration360Api.js";
+import { integration360Api, mergeLive, caseFromFinding, caseFromVerdict, confirmedSteps } from "./integration360Api.js";
+import WhyList from "./WhyList.jsx";
 
 // HubBusiness: CP Integration Hub for a business audience. Diagrams and tiles
 // with one-line captions, then the pipeline catalogue (PipelineCatalog, also
@@ -153,8 +154,8 @@ export function FlowStrip({ view, f, warn, known = Infinity, blocks = true }) {
     </svg>);
 }
 
-export function DagStrip({ view, fd, warn, confirmed = true, blocks = true }) {
-  const waits = (i) => blocks && fd >= 0 && i > fd, unsure = (i) => !confirmed && fd !== i && !waits(i);
+export function DagStrip({ view, fd, warn, confirmed = true, done, blocks = true }) {
+  const waits = (i) => blocks && fd >= 0 && i > fd, unsure = (i) => !confirmed && !(done && done.has(i)) && fd !== i && !waits(i);
   const hi = warn ? "#fdf1d8" : "#fae0e2", hs = warn ? AMBER : RED;
   const n = view.dag.length, w = Math.min(104, Math.floor((960 - (n - 1) * 20) / n)), gap = 20, x0 = 20;
   const X = (i) => x0 + i * (w + gap);
@@ -167,6 +168,7 @@ export function DagStrip({ view, fd, warn, confirmed = true, blocks = true }) {
           <text x={X(i) + w / 2} y={fd === i || waits(i) || unsure(i) ? 32 : 38} fontSize="9.5" fontWeight="700" fill={NAVY} textAnchor="middle">{l}</text>
           {fd === i && <text x={X(i) + w / 2} y={46} fontSize="8" fontWeight="700" fill={hs} textAnchor="middle">{warn ? (blocks ? "waiting" : "needs a look") : "failed"}</text>}
           {unsure(i) && <text x={X(i) + w / 2} y={46} fontSize="8" fill={MUTE} textAnchor="middle">not confirmed</text>}
+          {!confirmed && done && done.has(i) && fd !== i && !waits(i) && <text x={X(i) + w / 2} y={49} fontSize="8" fill={TEAL} textAnchor="middle">done</text>}
           {waits(i) && <text x={X(i) + w / 2} y={46} fontSize="8" fill={MUTE} textAnchor="middle">{warn ? "not yet run" : "upstream_failed"}</text>}
           {i < n - 1 && <Line d={`M${X(i) + w},34 L${X(i + 1)},34`} dash={waits(i + 1) || unsure(i + 1)} />}
         </g>))}
@@ -184,7 +186,7 @@ export function Record({ t, p, view, S, cases, onPickCase, L, unread }) {
       <div style={{ fontSize: 10, fontWeight: 800, color: accent, textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 6 }}>{title}</div>{body}</div>);
   if (!S) return (
     <div data-healthy={p.id} style={{ border: `1px solid ${TEAL}`, borderLeft: `6px solid ${TEAL}`, borderRadius: 10, marginTop: 12, padding: "12px 16px", background: th.panel, fontSize: 12, color: th.text }}>
-      <b style={{ color: TEAL }}>{p.planned ? "Not live yet." : "Nothing wrong today."}</b> {p.planned ? "Shown so the shape is agreed before it is built." : unread ? "The verdict for this date found no problem." : L ? `The latest run ${lastRun}: every task completed and every check passed.` : "Every step on the path completed and reconciled; the latest business date is closed."}{unread ? <span data-unconfirmed> Airflow could not be read, so the steps it runs are not confirmed.</span> : null}
+      <b style={{ color: TEAL }}>{p.planned ? "Not live yet." : "Nothing wrong today."}</b> {p.planned ? "Shown so the shape is agreed before it is built." : unread ? "The verdict for this date found no problem." : L ? `The latest run ${lastRun}: every task completed and every check passed.` : "Every step on the path completed and reconciled; the latest business date is closed."}{unread ? <span data-unconfirmed> Airflow could not be read now: the steps below say which are confirmed.</span> : null}
     </div>);
   return (
     <div data-record={S.id} style={{ border: `1px solid ${th.border}`, borderRadius: 10, marginTop: 12, background: th.panel, overflow: "hidden" }}>
@@ -199,7 +201,7 @@ export function Record({ t, p, view, S, cases, onPickCase, L, unread }) {
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.2fr", gap: 1, background: th.border }}>
         {col(S.late ? "What was late" : "The error", <div>
           <div style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700, color: S.late ? "#b8800f" : RED }}>{S.rule}</div>
-          <div style={{ fontSize: 12, color: th.text, margin: "6px 0 8px", lineHeight: 1.45 }}>{S.message}</div>
+          <div style={{ fontSize: 12, color: th.text, margin: "6px 0 8px", lineHeight: 1.45 }}>{S.why && S.why.length ? <WhyList th={th} why={S.why} lead="" todo={false} /> : S.message}</div>
           <KVs rows={[["expected", S.expectation], ["observed", S.observed], ["threshold", S.threshold], ["rows", S.total ? `${S.bad.toLocaleString()} of ${S.total.toLocaleString()}` : "n/a"]]} /></div>, S.late ? AMBER : RED)}
         {col("Where it happened", <div style={{ fontSize: 11.5, color: th.text, lineHeight: 1.6 }}>
           {S.late ? <div data-late>No step is marked: everything arrived late, and nothing is waiting.</div> : <>
@@ -263,17 +265,18 @@ export function Fold({ t, title, summary, open: open0 = true, children, id }) {
 }
 
 /** Everything under the header for one run: what went wrong, bad records, where in the flow, where in the data. */
-export function RunDetail({ t, p, view, S, cases, onPickCase, L, folded, dagLive, filesIn }) {
-  // Airflow not read: only what the file registry shows (the files landed, validated and loaded into RAW) is confirmed
+export function RunDetail({ t, p, view, S, cases, onPickCase, L, folded, dagLive, filesIn, stages }) {
+  // Airflow not read now: the file registry (landed, validated, loaded into RAW) and the tasks the last collection stored confirm a step
   const unread = !!dagLive && !dagLive.available, unplaced = !!S && !S.late && S.flow < 0, blocks = !S || S.blocks !== false;
-  const known = unread || unplaced ? (filesIn ? view.flow.findIndex(([n]) => /^RAW/i.test(n)) : -1) : Infinity;
+  const sure = confirmedSteps(unplaced ? [] : stages, view, filesIn), firstUnsure = view.flow.findIndex((_, i) => !sure.flow.has(i));
+  const known = unread || unplaced ? (firstUnsure < 0 ? Infinity : firstUnsure - 1) : Infinity;
   const f = S ? S.flow : -1, fd = S ? S.dagTask : -1, warn = !!S && S.status === "warning";
   const stepWord = S ? (S.status === "warning" ? (blocks ? "is waiting" : "needs a look") : "failed") : "";
-  const flowSummary = S && S.late ? "arrived late; nothing is waiting" : S && (S.flow < 0 || S.dagTask < 0) ? `${S.task} failed` : S ? `${view.flow[S.flow][0]} ${stepWord}${blocks ? "; everything after it waits" : ""} · DAG: ${S.task || view.dag[S.dagTask][0]}${S.engine === "verdict" ? "" : ` failed, ${view.dag.length - 1 - S.dagTask} task${view.dag.length - 1 - S.dagTask === 1 ? "" : "s"} after it upstream_failed`}` : unread ? "no problem found; the steps Airflow runs are not confirmed" : "every step on the path completed";
+  const flowSummary = S && S.late ? "arrived late; nothing is waiting" : S && (S.flow < 0 || S.dagTask < 0) ? `${S.task} failed` : S ? `${view.flow[S.flow][0]} ${stepWord}${blocks ? "; everything after it waits" : ""} · DAG: ${S.task || view.dag[S.dagTask][0]}${S.engine === "verdict" ? "" : ` failed, ${view.dag.length - 1 - S.dagTask} task${view.dag.length - 1 - S.dagTask === 1 ? "" : "s"} after it upstream_failed`}` : unread ? "no problem found; a step nothing has confirmed says so" : "every step on the path completed";
   // the DAG strip below is the design; what Airflow ran is drawn from the serialised DAG when the connector reads it
-  const dagNote = dagLive ? (dagLive.available ? null : `Designed shape, not the run: what Airflow actually ran is not drawn because ${dagLive.reason || "the Airflow connector did not answer"}.`) : null;
+  const dagNote = dagLive ? (dagLive.available ? null : `Designed shape, not the run: what Airflow actually ran is not drawn because ${dagLive.reason || "the Airflow connector did not answer"}.${sure.dag.size ? " The steps marked done finished well in the run the last collection stored." : ""}`) : null;
   const strip = dagLive && dagLive.available ? <div data-dag-strip="live-above" style={{ fontSize: 10.5, color: MUTE, padding: "4px 0 8px" }}>The DAG Airflow ran, task by task, is drawn above from the serialised DAG.</div>
-    : <><DagStrip view={view} fd={fd} warn={warn} confirmed={!unread} blocks={blocks} />{dagNote && <div data-dag-strip="designed" style={{ fontSize: 10.5, color: "#b8800f", padding: "0 0 8px" }}>{dagNote}</div>}</>;
+    : <><DagStrip view={view} fd={fd} warn={warn} confirmed={!unread} done={sure.dag} blocks={blocks} />{dagNote && <div data-dag-strip="designed" style={{ fontSize: 10.5, color: "#b8800f", padding: "0 0 8px" }}>{dagNote}</div>}</>;
   const failedCol = S && S.column ? S.column : null;
   const dataSummary = `${new Set(view.graph.nodes.map((n) => n.table)).size} tables · ${view.graph.edges.length} column links${failedCol ? ` · ${failedCol.split(":").slice(1).join(".")} failed` : S ? " · no column failed" : ""}`;
   return (

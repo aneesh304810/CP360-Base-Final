@@ -12,7 +12,7 @@ import Integration360TimeTravel, { versionsOf, changeFeed } from "../src/Integra
 import { pipelineGroups, dateControl, DateControlLine } from "../src/Integration360Reconcile.jsx";
 import { businessDates, reconcilePeriod, syntheticHistory, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur } from "../src/integration360History.js";
 import { pipelineView, PIPELINES } from "../src/hubPipelines.js";
-import { placeTask, caseFromFinding, caseFromVerdict, withLiveDags, mergeLive } from "../src/integration360Api.js";
+import { confirmedSteps, placeTask, caseFromFinding, caseFromVerdict, withLiveDags, mergeLive } from "../src/integration360Api.js";
 
 let BAD = 0;
 const ok = (c, m, got = "") => { console.log((c ? "ok   " : "FAIL ") + m + (c ? "" : `  -> ${String(got).slice(0, 220)}`)); if (!c) BAD += 1; };
@@ -244,6 +244,9 @@ ok(/data-recon-rulesbar/.test(recVisual) && /data-rules-pipe-bar="swp_cash_proce
   ok(/data-flow-stage="merged" data-flow-below="1"/.test(day) && /5 rows not merged: stg_eod_positions passed 38, INT_POSITION has 33/.test(day) && /landed: not read/.test(day), "merged below passed is amber with the reason");
   ok(times(table, />38</g) === 4 && times(table, />33</g) === 1 && times(table, /data-recon-whole="file-pos"/g) === 1, "the table has the pipeline's counts on one row");
 ok(/data-flow-verdict="amber"/.test(day) && !/>reconciled</.test(day) && /landed not checked/.test(day) && /could not be read: POSITION_SUMMARY/.test(day) && /data-verdict="amber"/.test(table) && /landed not checked/.test(table), "a green verdict from before the check does not stay reconciled, and an unread target says so");
+  const whyHist = { ...sharedHist, dags: Object.fromEntries(Object.entries(sharedHist.dags).map(([k, rs]) => [k, rs.map((x) => ({ ...x, status: "red", why: [{ level: "red", text: "ACCOUNTS was rejected (quarantined): E1", todo: "Correct the file." }, { level: "amber", text: "Arrived late", todo: "" }] }))])) };
+  ok(["visual", "table"].every((rv) => { const h = page({ end: "2026-11-26", rv }, whyHist, five); return /data-why="2"/.test(h) && /ACCOUNTS was rejected \(quarantined\): E1\./.test(h) && /Correct the file\./.test(h) && /data-not-checked/.test(h) && /POSITION_SUMMARY could not be read/.test(h); }), "both day views give every reason under the verdict, and what was not checked");
+  ok(/data-why="1"[^]*5 rows not merged/.test(day), "a green verdict turned amber on the page says why");
   const fine = page({ end: "2026-11-26" }, sharedHist, { ...five, rows: five.rows.map((r) => ({ ...r, downstream: { issues: [], unchecked: [] } })) });
   ok(/data-flow-verdict="green"/.test(fine) && !/data-flow-below|not checked/.test(fine), "a sum below passed is not judged on the page: the service found every table whole");
   ok(/nothing reached the target/.test(caseFromVerdict({ status: "amber", reason: "nothing landed in POSITION_SUMMARY: 38 rows passed staging" }, PIPELINES[0], pipelineView(PIPELINES[0])).i360) && /did not reach stage 2/.test(caseFromVerdict({ status: "amber", reason: "5 rows not merged: stg_x passed 38, INT_POSITION has 33" }, PIPELINES[0], pipelineView(PIPELINES[0])).i360), "the run page explains the reason");
@@ -468,6 +471,15 @@ ok(/>not confirmed</.test(amberRun) && !/>ok</.test(amberRun), "with Airflow unr
   ok(/>CLOSED</.test(late) && /date closed</.test(late) && !/>OPEN</.test(late), "the date shows the verdict's own closing status");
   ok(/>NOT REPORTED</.test(run({ closed: null })) && !/>OPEN</.test(run({ closed: null })) && />OPEN</.test(run({ closed: "open" })), "no closing status is said so, not shown as open; an open date still is");
   ok(n(late, />ok</g) === 3 && n(late, />not confirmed</g) === (pipelineView(PIPELINES.find((p) => p.id === "file-pos")).flow.length - 3) + pipelineView(PIPELINES.find((p) => p.id === "file-pos")).dag.length, "Airflow unread: landing, validate and RAW stand on the file registry, every other step and task is not confirmed");
+  // the reasons in sentences, and the steps the stored run confirms
+  const why = [{ level: "amber", text: "Arrived late: the last file finished loading Jan 1, 1:03 PM, and the cutoff was Dec 29, 6:45 AM (3 days 6 hours late)", todo: "Check why the files came or loaded late." }];
+  const stages = [{ role: "ingestion", dag_id: "bbh_file_ingestion", state: "success", tasks: 48, longest: [], done: ["discover_work_items", "final_control_boundary", "intake_from_source", "process_file", "promote_staging_to_landing"] },
+    { role: "transformation", dag_id: "bbh_transformation_dag", state: "success", tasks: 6, longest: [], done: ["build_imds", "build_int", "build_stg", "generate_docs", "record_transformed"] }];
+  const told = run({ why, stages });
+  ok(/data-why="1"/.test(told) && /3 days 6 hours late/.test(told) && /Check why the files came or loaded late/.test(told) && /verdict · bbh_file_ingestion|verdict.{0,20}bbh_file_ingestion/.test(told) && !/swp_positions_processing</.test(told), "the run page says how late, what to do, and names the DAG that ran");
+  ok(n(told, />ok</g) === 6 && n(told, />not confirmed</g) === 1 && n(told, />done</g) === pipelineView(PIPELINES.find((p) => p.id === "file-pos")).dag.length, "the stored run confirms its steps while Airflow is unreadable; only Consumers, which no task proves, is left");
+  const part = confirmedSteps([{ done: ["process_file", "build_stg", "generate_docs", "final_control_boundary"] }], pipelineView(PIPELINES.find((p) => p.id === "file-pos")), false);
+  ok([...part.flow].join() === "1,2,3" && [...part.dag].sort().join() === "2,4", "a step stands only on the task that does its work");
   const green = run({ status: "green", timeliness: "on_time", reason: "complete, on time, clean" });
   ok(/data-healthy/.test(green) && /data-unconfirmed/.test(green) && !/every step on the path completed|Every step on the path/.test(green) && n(green, />ok</g) === 3, "a green date does not claim steps Airflow never confirmed");
   const merged = run({ reason: "5 rows not merged: stg_eod_positions passed 38, INT_POSITION has 33", correctness: "warning" });

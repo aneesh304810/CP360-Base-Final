@@ -1,6 +1,7 @@
 import React from "react";
 import { PIPELINES } from "./hubPipelines.js";
 import { lastFileDate } from "./integration360History.js";
+import WhyList, { whyOf } from "./WhyList.jsx";
 
 /**
  * Reconcile: every correction Integration 360 saw across all pipelines in a window, after the fact. Two families:
@@ -87,6 +88,14 @@ export const reachNote = (w, stage) => (((w && w.downstream) || {}).issues || []
 const unread = (w) => (((w && w.downstream) || {}).unchecked || []);
 /** The verdict with that finding applied: a date judged before the rows were found missing does not stay "reconciled". */
 const withReach = (v, w) => (v && v.status === "green" && reachNote(w) ? { ...v, status: "amber", correctness: "warning" } : v);
+/** Why the page shows what it shows: the verdict's reasons, or the finding that turned a green one amber. */
+const reasons = (seen, w) => (seen && seen.status === "green" && reachNote(w) ? w.downstream.issues.map((i) => ({ level: "amber", text: i.text, todo: "Compare the two tables for this date; the model's merge key and filters decide which rows are kept." })) : whyOf(seen));
+/** In words, next to the reasons: what the verdict leaves out because a table could not be read. */
+function NotChecked({ th, w }) {
+  const list = unread(w); if (!list.length) return null;
+  const what = [...new Set(list.map((x) => x.stage))].join(" and ");
+  return <div data-not-checked style={{ fontSize: 11.5, color: th.sub, margin: "3px 0 5px", borderLeft: `3px dashed ${th.border}`, paddingLeft: 8 }}><b>Not checked:</b> {list.map((x) => x.table).join(", ")} could not be read, so the verdict does not cover the {what} rows.</div>;
+}
 /** "landed not checked", when a table could not be read: the verdict stands on the rest. */
 function Unchecked({ th, w }) {
   const list = unread(w); if (!list.length) return null;
@@ -138,8 +147,8 @@ export function ReconciliationForDate({ th, date, recon, hist, pipelines = PIPEL
       {judged.length ? (
         <table data-reconcile-correctness style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, marginTop: 4 }}>
           {head(["Pipeline", "Verdict", "Complete", "On time", "Correct", "Failing checks", "Held rows", "Bad records", "Failed task", "Date closed"])}
-          <tbody>{judged.map(({ p, r: seen }) => { const w = (groups.find((g) => g.pipeline && g.pipeline.id === p.id) || {}).whole; const r = withReach(seen, w); const st = STATUS[r.status] || STATUS.none; const c = word(r.completeness, ["complete"]), tm = word(r.timeliness, ["on_time", "on time"]), co = word(r.correctness, ["passing", "clean"]); return (
-            <tr key={p.id} data-correctness={p.dag_id}>
+          <tbody>{judged.map(({ p, r: seen }) => { const w = (groups.find((g) => g.pipeline && g.pipeline.id === p.id) || {}).whole; const r = withReach(seen, w); const st = STATUS[r.status] || STATUS.none; const c = word(r.completeness, ["complete"]), tm = word(r.timeliness, ["on_time", "on time"]), co = word(r.correctness, ["passing", "clean"]); const why = reasons(seen, w); return (
+            <React.Fragment key={p.id}><tr data-correctness={p.dag_id}>
               <td style={cell}><span role="link" tabIndex={0} onClick={() => onOpen && onOpen(p.id, date)} style={{ color: BLUE, cursor: "pointer" }}>{p.name}</span></td>
               <td style={cell}><span data-verdict={r.status} style={{ fontWeight: 700, color: st[1] }}>{st[0]}</span> <Unchecked th={th} w={w} /></td>
               <td style={{ ...cell, fontWeight: 700, color: c[1] }}>{c[0]}</td><td style={{ ...cell, fontWeight: 700, color: tm[1] }}>{tm[0]}</td><td style={{ ...cell, fontWeight: 700, color: co[1] }}>{co[0]}</td>
@@ -148,7 +157,8 @@ export function ReconciliationForDate({ th, date, recon, hist, pipelines = PIPEL
               <td style={{ ...cell, fontFamily: MONO, color: r.bad_rows ? RED : th.sub }}>{n(r.bad_rows || 0)}</td>
               <td style={{ ...cell, fontFamily: MONO, color: RED }}>{r.failed_task || ""}{r.error_code ? ` · ${r.error_code}` : ""}</td>
               <td style={{ ...cell, color: r.closed === "open" ? "#b8800f" : th.sub }}>{r.closed || ""}</td>
-            </tr>); })}</tbody>
+            </tr>
+            {why.length || unread(w).length ? <tr data-correctness-why={p.id}><td /><td colSpan={9} style={{ padding: "0 8px 6px" }}><WhyList th={th} why={why} /><NotChecked th={th} w={w} /></td></tr> : null}</React.Fragment>); })}</tbody>
         </table>) : <div style={{ fontSize: 11.5, color: th.sub, marginTop: 4 }}>no pipeline has a verdict for this date yet; collect the date to judge it</div>}
     </div>);
 }
@@ -284,6 +294,8 @@ export function ReconcileVisual({ correctionsOnly, th, date, days, recon, rules,
                   {v && v.failing_checks ? <span style={{ color: RED, fontWeight: 700 }}>{v.failing_checks} failing check{v.failing_checks === 1 ? "" : "s"}</span> : null}
                   <Unchecked th={th} w={g.whole} />
                 </div>
+                <WhyList th={th} why={reasons(verdictOf(g.rows[0]), g.whole)} />
+                <NotChecked th={th} w={g.whole} />
                 {g.rows.map((r, i) => (
                   <div key={i} data-flow-row={r.interface} style={{ ...line, background: r.ok === false ? "#fff6f6" : "transparent" }}>
                     <div style={{ fontFamily: MONO, fontSize: 10.5, color: th.sub, overflowWrap: "anywhere" }}>{r.interface} · <span style={{ fontWeight: 700, color: /QUARANTINED|FAILED/.test(String(r.status || "")) ? RED : /ARCHIVED|ACCEPTED/.test(String(r.status || "")) ? TEAL : th.sub }}>{r.status || "not arrived"}</span>{r.load_gap ? <span style={{ fontWeight: 700, color: RED }}> gap {n(r.load_gap)}</span> : null}</div>

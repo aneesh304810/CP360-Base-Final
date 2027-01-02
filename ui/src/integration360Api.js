@@ -1,3 +1,4 @@
+import { whyOf } from "./WhyList.jsx";
 // Integration 360: the live records Airflow, dbt and the checks post (api/app/
 // routers_integration360.py), and how they overlay the illustrative pipelines.
 // Self-contained: api.js is not edited.
@@ -109,10 +110,22 @@ export function placeTask(task, view) {
   return { flow: hit ? at(view.flow, hit[1]) : -1, dagTask: own >= 0 ? own : hit ? at(view.dag, hit[2]) : -1 };
 }
 
+/** What the collected runs confirm when Airflow cannot be read now: {flow, dag} sets of step indexes. Each step stands on the
+ *  task that does its work; final_control_boundary only logs and generate_docs builds no data, so neither confirms anything. */
+const PROOF = [[/^discover_/, /^Landing/, /^read_config/], [/^(intake|promote)_/, /^Landing/, /^wait_for_files/], [/^process_file/, /^(Validate|RAW)/, /^load_file/],
+  [/^build_stg/, /^Staging/, /^dbt_stg/], [/^build_int/, /^Intermediate/, /^dbt_int/], [/^build_(imds|mart)/, /^(IMDS|PBDW|Mart)/, /^dbt_(imds|mart)/], [/^record_transformed/, null, /^date_close/]];
+export function confirmedSteps(stages, view, filesIn) {
+  const flow = new Set(), dag = new Set(), mark = (set, list, re) => (list || []).forEach(([n], i) => { if (re && re.test(n)) set.add(i); });
+  (stages || []).flatMap((s) => s.done || []).forEach((task) => PROOF.forEach(([t, f, d]) => { if (t.test(task)) { mark(flow, view.flow, f); mark(dag, view.dag, d); } }));
+  if (filesIn) { mark(flow, view.flow, /^(Landing|Validate|RAW)/); if (dag.size) mark(dag, view.dag, /^completeness/); }
+  return { flow, dag };
+}
+
 /** A live finding as the page's case shape, so the same record and bad-records panels draw it. */
 /** The case for a date whose verdict is red or amber but no dbt finding or failed task says why: the verdict's own reason,
  *  placed on the step and the task the reason names, so the page never says "nothing wrong" under an amber light. */
 export function caseFromVerdict(v, p, view) {
+  const why = whyOf(v), steps = Array.isArray(v.why) ? [...new Set(why.map((w) => w.todo).filter(Boolean))] : [];
   const reason = String(v.reason || ""), R = reason.toLowerCase(), ft = String(v.failed_task || "");
   const fi = (re) => Math.max(0, (view.flow || []).findIndex(([n]) => re.test(n)));
   const di = (re) => Math.max(0, (view.dag || []).findIndex(([n]) => re.test(n)));
@@ -141,12 +154,12 @@ export function caseFromVerdict(v, p, view) {
   const red = v.status === "red", up = (x) => String(x || "").toUpperCase() || "UNKNOWN";
   return {
     id: `verdict-${v.business_date || ""}`, live: true, engine: "verdict", kind: "Pipeline verdict", severity: red ? "high" : "medium", status: red ? "failed" : "warning",
-    pipeline: p.name, dag: p.dag_id, rule: v.error_code || (ft ? `task ${ft}` : (reason.split(/[:;·]/)[0] || (red ? "failed" : "needs a look")).trim()),
+    pipeline: p.name, dag: ((v.stages || [])[0] || {}).dag_id || p.dag_id, why: Array.isArray(v.why) ? why : [], rule: v.error_code || (ft ? `task ${ft}` : (reason.split(/[:;·]/)[0] || (red ? "failed" : "needs a look")).trim()),
     expectation: "complete · on time · clean", observed: `${v.completeness || "unknown"} · ${v.timeliness || "unknown"} · ${v.correctness || "unknown"}`, threshold: isClosed ? `date closed${closed === "closed" ? "" : ` ${closed}`}` : closed === "open" ? "date still open" : "",
     bad: v.held_rows || 0, total: 0, message: late ? "Everything arrived, but the last of it finished after the cutoff. Nothing is waiting." : reason || `Integration 360 judged this date ${red ? "red" : "amber"}: ${what || "see the panels on this page"}.`, cause: "",
     sample: [{ completeness: up(v.completeness), timeliness: up(v.timeliness), correctness: up(v.correctness), closed: closed ? closed.toUpperCase() : "NOT REPORTED" }],
     flow, dagTask, task: ft, blocks, late, column: "", registry: v.run_key ? `run ${v.run_key}` : v.business_date ? `business date ${v.business_date}` : "",
-    i360: `Integration 360 judged this date ${red ? "RED" : "AMBER"}${what ? ` because ${what}` : ""}. ${todo}`.trim(), records: null,
+    i360: `Integration 360 judged this date ${red ? "RED" : "AMBER"}${what ? ` because ${what}` : ""}. ${steps.length ? steps.join(" ") : todo}`.trim(), records: null,
   };
 }
 
