@@ -446,6 +446,21 @@ const amberRun = renderToStaticMarkup(<Integration360Console t={t} initial={{ to
 ok(/data-record="verdict-2026-11-27"/.test(amberRun) && !/Nothing wrong today/.test(amberRun) && /waiting for 1 file: EOD_POSITIONS/.test(amberRun) && /Pipeline verdict/.test(amberRun) && /needs a look here/.test(amberRun) && !/data-bad-records=/.test(amberRun), "an amber judged date shows the verdict's reason as the case, on the step it names, with no bad-records box");
 ok(/waiting here/.test(amberRun) && !/failed here/.test(amberRun) && /no column failed/.test(amberRun) && !/quantity failed/.test(amberRun) && !/>failed</.test(amberRun) && /not yet run/.test(amberRun) && !/upstream_failed/.test(amberRun), "a waiting date is amber: the step waits, the task is waiting, nothing failed and no column is marked failed");
 ok(/data-dag-strip="designed"/.test(amberRun) && /Designed shape, not the run/.test(amberRun) && /Airflow connectors are off/.test(amberRun), "the designed DAG strip says it is the design and why the real DAG is not drawn");
+ok(/>not confirmed</.test(amberRun) && !/>ok</.test(amberRun), "with Airflow unread and files missing, no step is called ok");
+{
+  const lateRow = { business_date: "2026-11-27", run_key: null, state: null, status: "amber", duration_s: null, failing_checks: 0, check_names: [], warnings: 0, bad_rows: 0, note: false, ended_at: null, completeness: "complete", timeliness: "late", correctness: "clean", closed: "closed", reason: "closed after the deadline" };
+  const run = (o, dag = { available: false, reason: "connection timeout expired" }) => renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-pos", d: "2026-11-27" }, history: { dags: { "file-pos": [{ ...lateRow, ...o }] } }, dag: { swp_positions_processing: dag } }} />);
+  const n = (h, re) => (h.match(re) || []).length;
+  const late = run({});
+  ok(/Arrived late/.test(late) && /nothing is waiting/i.test(late) && /data-late/.test(late) && !/waiting here|>waiting<|>waits<|everything after it waits|What went wrong|needs a look here/.test(late), "a late but complete date says it arrived late and marks no step as waiting");
+  ok(/>CLOSED</.test(late) && /date closed</.test(late) && !/>OPEN</.test(late), "the date shows the verdict's own closing status");
+  ok(/>NOT REPORTED</.test(run({ closed: null })) && !/>OPEN</.test(run({ closed: null })) && />OPEN</.test(run({ closed: "open" })), "no closing status is said so, not shown as open; an open date still is");
+  ok(n(late, />ok</g) === 3 && n(late, />not confirmed</g) === (pipelineView(PIPELINES.find((p) => p.id === "file-pos")).flow.length - 3) + pipelineView(PIPELINES.find((p) => p.id === "file-pos")).dag.length, "Airflow unread: landing, validate and RAW stand on the file registry, every other step and task is not confirmed");
+  const green = run({ status: "green", timeliness: "on_time", reason: "complete, on time, clean" });
+  ok(/data-healthy/.test(green) && /data-unconfirmed/.test(green) && !/every step on the path completed|Every step on the path/.test(green) && n(green, />ok</g) === 3, "a green date does not claim steps Airflow never confirmed");
+  const merged = run({ reason: "5 rows not merged: stg_eod_positions passed 38, INT_POSITION has 33", correctness: "warning" });
+  ok(/>needs a look</.test(merged) && !/waiting here|>waits<|everything after it waits|not yet run/.test(merged), "rows not merged marks the step without claiming the later ones wait");
+}
 const amberDash = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", history: amberHist }} />);
 ok(/waiting for 1 file: EOD_POSITIONS/.test(amberDash) && !/End-of-day positions<[^]*?needs a look<\/div>/.test(amberDash.slice(amberDash.indexOf("Needs attention"), amberDash.indexOf("Needs attention") + 1500)), "the attention list carries the verdict's reason");
 // a live amber verdict with nothing else to show, on the Business view's pipelines

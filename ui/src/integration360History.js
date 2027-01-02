@@ -49,7 +49,7 @@ export function mergeHistory(dates, liveHist) {
     // a channel still in development keeps its demo history whatever the service says: the live rows for it are "none" by design
     const live = p.live === false ? null : liveHist && liveHist.dags ? (liveHist.dags[p.id] || (p.dag_id ? liveHist.dags[p.dag_id] : null)) : null;
     if (live && live.length) {
-      const byDate = Object.fromEntries(live.map((r) => [r.business_date, { ...r, illustrative: false, closed: r.state === "failed" ? "open" : r.ended_at ? String(r.ended_at).slice(11, 16) : null }]));
+      const byDate = Object.fromEntries(live.map((r) => [r.business_date, { ...r, illustrative: false, date_closed: r.closed, closed: r.state === "failed" ? "open" : r.ended_at ? String(r.ended_at).slice(11, 16) : null }]));
       out[p.id] = dates.map((bd) => byDate[bd] || { business_date: bd, illustrative: false, status: "none", state: null, duration_s: null, failing_checks: 0, warnings: 0, bad_rows: 0, note: false, cases: [] });
     } else {
       out[p.id] = syntheticHistory(p, dates);

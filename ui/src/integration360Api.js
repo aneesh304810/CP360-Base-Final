@@ -98,6 +98,8 @@ export function caseFromVerdict(v, p, view) {
   const di = (re) => Math.max(0, (view.dag || []).findIndex(([n]) => re.test(n)));
   const last = Math.max(0, (view.flow || []).length - 1), lastTask = Math.max(0, (view.dag || []).length - 1);
   let flow = 0, dagTask = di(/wait|sensor|intake/i), what = "", todo = "";
+  // blocks: the steps after the marked one wait on it. Rows held or not merged do not stop the run, and a late date has no step to mark at all.
+  let blocks = true, late = false;
   if (ft) {
     dagTask = Math.max(0, (view.dag || []).findIndex(([n]) => n.startsWith(ft)));
     flow = /imds|mart/i.test(ft) ? fi(/IMDS|Mart/i) : /int/i.test(ft) ? fi(/Intermediate/i) : /stg|stag/i.test(ft) ? fi(/Staging/i) : /close/i.test(ft) ? last : /load|valid/i.test(ft) ? fi(/Validate/i) : 0;
@@ -105,19 +107,25 @@ export function caseFromVerdict(v, p, view) {
   } else if (/quarantined/.test(R)) { flow = fi(/Validate/i); dagTask = di(/load/i); what = "a file was quarantined"; todo = "The registry row in the Files panel carries the error code and the detail. Correct the file and place it back in landing; the loader replays it."; }
   else if (/failed:|load failed|raw count/.test(R)) { flow = fi(/RAW/i); dagTask = di(/load/i); what = "a load failed"; todo = "The registry row says what the loader hit. RAW rows for the date are checked before a retry so nothing is loaded twice."; }
   else if (/not arrived|waiting for|not complete|missing/.test(R)) { flow = 0; dagTask = di(/wait|sensor|intake/i); what = "files are not in"; todo = "The date stays open until the file lands. Check the landing folder and the feed's delivery window; the sensor re-arms on the next schedule."; }
-  else if (/held|rejected by the provider/.test(R)) { flow = fi(/Staging/i); dagTask = di(/stg/i); what = "rows were held"; todo = "The held rows carry their reason in the staging DQ flags; the Reconcile tab lists them by reason, and they replay when the missing context arrives."; }
+  else if (/held|rejected by the provider/.test(R)) { flow = fi(/Staging/i); dagTask = di(/stg/i); blocks = false; what = "rows were held"; todo = "The held rows carry their reason in the staging DQ flags; the Reconcile tab lists them by reason, and they replay when the missing context arrives."; }
   else if (/check.*failing/.test(R)) { flow = fi(/Intermediate/i); dagTask = di(/int/i); what = "a check failed"; todo = "The failing check is a dbt test; its rows are kept when store_failures is on."; }
-  else if (/not merged|nothing merged|nothing landed/.test(R)) { const land = !/merged/.test(R); flow = land ? fi(/IMDS|Mart/i) : fi(/Intermediate/i); dagTask = land ? di(/imds|mart/i) : di(/int/i); what = land ? "nothing reached the target" : "rows did not reach stage 2"; todo = "Compare the table the reason names with its staging model for the date; the merge key and the model's filter decide what is kept."; }
-  else if (/after the deadline|past the deadline/.test(R)) { flow = last; dagTask = lastTask; what = "the date closed late"; todo = "Compare the arrival time of the last file with the cutoff; the SLA is set per pipeline."; }
+  else if (/not merged|nothing merged|nothing landed/.test(R)) { const land = !/merged/.test(R); flow = land ? fi(/IMDS|Mart/i) : fi(/Intermediate/i); dagTask = land ? di(/imds|mart/i) : di(/int/i); blocks = false; what = land ? "nothing reached the target" : "rows did not reach stage 2"; todo = "Compare the table the reason names with its staging model for the date; the merge key and the model's filter decide what is kept."; }
+  else if (/after the deadline|past the deadline/.test(R)) {
+    late = v.completeness === "complete"; blocks = !late; flow = late ? -1 : last; dagTask = late ? -1 : lastTask;
+    what = late ? "everything arrived, but after the cutoff" : "the date closed late";
+    todo = `${late ? "Nothing is waiting. " : ""}Compare the arrival time of the last file with the cutoff; the SLA is set per pipeline.`;
+  }
   else if (/gap|stalled/.test(R)) { flow = 0; dagTask = 0; what = "the stream has a gap"; todo = "A sequence gap or a stalled listener: the events panel names the box and the lag."; }
+  // whether the date closed is the verdict's answer (date_closed on a history row, whose own `closed` is the run's end time); none given is said so, never shown as open
+  const closed = String(("date_closed" in v ? v.date_closed : v.closed) || "").toLowerCase(), isClosed = closed === "closed" || /^\d/.test(closed);
   const red = v.status === "red", up = (x) => String(x || "").toUpperCase() || "UNKNOWN";
   return {
     id: `verdict-${v.business_date || ""}`, live: true, engine: "verdict", kind: "Pipeline verdict", severity: red ? "high" : "medium", status: red ? "failed" : "warning",
     pipeline: p.name, dag: p.dag_id, rule: v.error_code || (ft ? `task ${ft}` : (reason.split(/[:;·]/)[0] || (red ? "failed" : "needs a look")).trim()),
-    expectation: "complete · on time · clean", observed: `${v.completeness || "unknown"} · ${v.timeliness || "unknown"} · ${v.correctness || "unknown"}`, threshold: v.closed ? `date ${v.closed === "open" ? "still open" : `closed ${v.closed}`}` : "",
-    bad: v.held_rows || 0, total: 0, message: reason || `Integration 360 judged this date ${red ? "red" : "amber"}: ${what || "see the panels on this page"}.`, cause: "",
-    sample: [{ completeness: up(v.completeness), timeliness: up(v.timeliness), correctness: up(v.correctness), closed: v.closed ? String(v.closed).toUpperCase() : "OPEN" }],
-    flow, dagTask, column: "", registry: v.run_key ? `run ${v.run_key}` : v.business_date ? `business date ${v.business_date}` : "",
+    expectation: "complete · on time · clean", observed: `${v.completeness || "unknown"} · ${v.timeliness || "unknown"} · ${v.correctness || "unknown"}`, threshold: isClosed ? `date closed${closed === "closed" ? "" : ` ${closed}`}` : closed === "open" ? "date still open" : "",
+    bad: v.held_rows || 0, total: 0, message: late ? "Everything arrived, but the last of it finished after the cutoff. Nothing is waiting." : reason || `Integration 360 judged this date ${red ? "red" : "amber"}: ${what || "see the panels on this page"}.`, cause: "",
+    sample: [{ completeness: up(v.completeness), timeliness: up(v.timeliness), correctness: up(v.correctness), closed: closed ? closed.toUpperCase() : "NOT REPORTED" }],
+    flow, dagTask, blocks, late, column: "", registry: v.run_key ? `run ${v.run_key}` : v.business_date ? `business date ${v.business_date}` : "",
     i360: `Integration 360 judged this date ${red ? "RED" : "AMBER"}${what ? ` because ${what}` : ""}. ${todo}`.trim(), records: null,
   };
 }
