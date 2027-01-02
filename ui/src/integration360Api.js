@@ -99,7 +99,7 @@ const TASK_PLACE = [
   [/^(build|dbt)_(stg|staging)/, /^Staging/, /^dbt_stg/],
   [/^(build|dbt)_int/, /^Intermediate/, /^dbt_int/],
   [/^(build|dbt)_(imds|mart|dim|fact)/, /^(IMDS|PBDW|Mart)/, /^dbt_(imds|mart)/],
-  [/^(generate_docs|record_|date_close)/, /^Consumers/, /^date_close/],
+  [/^(generate_docs|record_transform|date_close)/, /^Consumers/, /^date_close/],
 ];
 /** Where a task sits on the page: {flow, dagTask}, each -1 when the design has no such step. A designed task's own name wins. */
 export function placeTask(task, view) {
