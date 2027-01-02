@@ -203,8 +203,8 @@ export function Record({ t, p, view, S, cases, onPickCase, L, unread }) {
           <KVs rows={[["expected", S.expectation], ["observed", S.observed], ["threshold", S.threshold], ["rows", S.total ? `${S.bad.toLocaleString()} of ${S.total.toLocaleString()}` : "n/a"]]} /></div>, S.late ? AMBER : RED)}
         {col("Where it happened", <div style={{ fontSize: 11.5, color: th.text, lineHeight: 1.6 }}>
           {S.late ? <div data-late>No step is marked: everything arrived late, and nothing is waiting.</div> : <>
-          <div><b>Step:</b> {view.flow[S.flow][0]} <span style={{ color: S.status === "warning" ? "#b8800f" : RED, fontWeight: 700 }}>{S.status === "warning" ? "needs a look here" : "failed here"}</span>{S.blocks === false ? "" : "; everything after it waits"}</div>
-          <div><b>Task:</b> <span style={{ fontFamily: MONO }}>{view.dag[S.dagTask][0]}</span></div></>}
+          {S.flow < 0 ? <div data-unplaced>This task is not one of the designed steps, so none is marked.</div> : <div><b>Step:</b> {view.flow[S.flow][0]} <span style={{ color: S.status === "warning" ? "#b8800f" : RED, fontWeight: 700 }}>{S.status === "warning" ? "needs a look here" : "failed here"}</span>{S.blocks === false ? "" : "; everything after it waits"}</div>}
+          <div><b>Task:</b> <span data-task-name style={{ fontFamily: MONO }}>{S.task || view.dag[S.dagTask][0]}</span>{S.task && S.dagTask >= 0 && !view.dag[S.dagTask][0].startsWith(S.task) ? <span style={{ color: th.sub }}> (drawn as {view.dag[S.dagTask][0]})</span> : null}</div></>}
           {S.column ? <div><b>Column:</b> <span style={{ fontFamily: MONO }}>{S.column.split(":").slice(1).join(".")}</span> <span style={{ color: th.sub }}>(traced in the lineage below)</span></div> : null}
           <div><b>Record:</b> {S.registry}</div></div>, AMBER)}
         {col("The issue, and what to do", <div style={{ fontSize: 11.5, color: th.text, lineHeight: 1.5 }}>
@@ -265,11 +265,11 @@ export function Fold({ t, title, summary, open: open0 = true, children, id }) {
 /** Everything under the header for one run: what went wrong, bad records, where in the flow, where in the data. */
 export function RunDetail({ t, p, view, S, cases, onPickCase, L, folded, dagLive, filesIn }) {
   // Airflow not read: only what the file registry shows (the files landed, validated and loaded into RAW) is confirmed
-  const unread = !!dagLive && !dagLive.available, blocks = !S || S.blocks !== false;
-  const known = unread ? (filesIn ? view.flow.findIndex(([n]) => /^RAW/i.test(n)) : -1) : Infinity;
+  const unread = !!dagLive && !dagLive.available, unplaced = !!S && !S.late && S.flow < 0, blocks = !S || S.blocks !== false;
+  const known = unread || unplaced ? (filesIn ? view.flow.findIndex(([n]) => /^RAW/i.test(n)) : -1) : Infinity;
   const f = S ? S.flow : -1, fd = S ? S.dagTask : -1, warn = !!S && S.status === "warning";
   const stepWord = S ? (S.status === "warning" ? (blocks ? "is waiting" : "needs a look") : "failed") : "";
-  const flowSummary = S && S.late ? "arrived late; nothing is waiting" : S ? `${view.flow[S.flow][0]} ${stepWord}${blocks ? "; everything after it waits" : ""} · DAG: ${view.dag[S.dagTask][0]}${S.engine === "verdict" ? "" : ` failed, ${view.dag.length - 1 - S.dagTask} task${view.dag.length - 1 - S.dagTask === 1 ? "" : "s"} after it upstream_failed`}` : unread ? "no problem found; the steps Airflow runs are not confirmed" : "every step on the path completed";
+  const flowSummary = S && S.late ? "arrived late; nothing is waiting" : S && (S.flow < 0 || S.dagTask < 0) ? `${S.task} failed` : S ? `${view.flow[S.flow][0]} ${stepWord}${blocks ? "; everything after it waits" : ""} · DAG: ${S.task || view.dag[S.dagTask][0]}${S.engine === "verdict" ? "" : ` failed, ${view.dag.length - 1 - S.dagTask} task${view.dag.length - 1 - S.dagTask === 1 ? "" : "s"} after it upstream_failed`}` : unread ? "no problem found; the steps Airflow runs are not confirmed" : "every step on the path completed";
   // the DAG strip below is the design; what Airflow ran is drawn from the serialised DAG when the connector reads it
   const dagNote = dagLive ? (dagLive.available ? null : `Designed shape, not the run: what Airflow actually ran is not drawn because ${dagLive.reason || "the Airflow connector did not answer"}.`) : null;
   const strip = dagLive && dagLive.available ? <div data-dag-strip="live-above" style={{ fontSize: 10.5, color: MUTE, padding: "4px 0 8px" }}>The DAG Airflow ran, task by task, is drawn above from the serialised DAG.</div>

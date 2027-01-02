@@ -1,3 +1,4 @@
+import { RunDetail } from "../src/HubBusiness.jsx";
 // Integration 360 console: three levels with an address each. The history is
 // synthetic until a DAG reports, the dashboard numbers derive from it, search
 // finds identifiers, and the run level shows what went wrong, the bad records,
@@ -11,7 +12,7 @@ import Integration360TimeTravel, { versionsOf, changeFeed } from "../src/Integra
 import { pipelineGroups } from "../src/Integration360Reconcile.jsx";
 import { businessDates, reconcilePeriod, syntheticHistory, mergeHistory, kpis, attention, dayBoard, searchAll, gridRows, periodDates, readQuery, writeQuery, levelOf, fmtDur } from "../src/integration360History.js";
 import { pipelineView, PIPELINES } from "../src/hubPipelines.js";
-import { caseFromVerdict, withLiveDags, mergeLive } from "../src/integration360Api.js";
+import { placeTask, caseFromFinding, caseFromVerdict, withLiveDags, mergeLive } from "../src/integration360Api.js";
 
 let BAD = 0;
 const ok = (c, m, got = "") => { console.log((c ? "ok   " : "FAIL ") + m + (c ? "" : `  -> ${String(got).slice(0, 220)}`)); if (!c) BAD += 1; };
@@ -460,6 +461,24 @@ ok(/>not confirmed</.test(amberRun) && !/>ok</.test(amberRun), "with Airflow unr
   ok(/data-healthy/.test(green) && /data-unconfirmed/.test(green) && !/every step on the path completed|Every step on the path/.test(green) && n(green, />ok</g) === 3, "a green date does not claim steps Airflow never confirmed");
   const merged = run({ reason: "5 rows not merged: stg_eod_positions passed 38, INT_POSITION has 33", correctness: "warning" });
   ok(/>needs a look</.test(merged) && !/waiting here|>waits<|everything after it waits|not yet run/.test(merged), "rows not merged marks the step without claiming the later ones wait");
+}
+{
+  for (const id of ["file-pos", "file-cash", "file-acct"]) {
+    const p = PIPELINES.find((x) => x.id === id), v = pipelineView(p), at = (t) => { const c = placeTask(t, v); return `${(v.flow[c.flow] || ["-"])[0]}/${(v.dag[c.dagTask] || ["-"])[0].split(" ")[0]}`; };
+    const mart = v.flow[5][0], dbtMart = v.dag[6][0];
+    ok(at("intake_from_source") === "Landing/wait_for_files" && at("promote_staging_to_landing") === "Landing/wait_for_files" && at("discover_work_items") === "Landing/read_config" && at("process_file") === "Validate/load_file" && at("final_control_boundary") === "RAW/completeness"
+      && at("build_stg") === "Staging/dbt_stg" && at("build_int") === "Intermediate/dbt_int" && at("build_imds") === `${mart}/${dbtMart}` && at("generate_docs") === "Consumers/date_close" && at("trigger_something") === "-/-", `${id}: every deployed task sits on its own step, an unknown one on none`);
+    ok(v.dag.every(([n], i) => placeTask(n.split(" ")[0], v).dagTask === i), `${id}: the designed names still find themselves`);
+  }
+  const red = (task) => renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", query: { p: "file-pos", d: "2026-11-27" }, history: { dags: { "file-pos": [{ business_date: "2026-11-27", run_key: null, state: null, status: "red", failed_task: task, completeness: "complete", timeliness: "on_time", correctness: "failing", closed: "open", reason: `task ${task} failed` }] } }, dag: { swp_positions_processing: { available: false, reason: "off" } } }} />);
+  const bi = red("build_int");
+  ok(/<b>Step:<\/b> Intermediate/.test(bi) && /data-task-name[^>]*>build_int</.test(bi) && /drawn as dbt_int/.test(bi) && !/read_config<\/span>/.test(bi), "a failed build_int names itself, on the Intermediate step");
+  ok(/data-unplaced/.test(red("trigger_something")) && !/failed here/.test(red("trigger_something")), "a task the design does not know marks no step");
+  const P0 = PIPELINES.find((x) => x.id === "file-pos");
+  const lost = renderToStaticMarkup(<RunDetail t={t} p={P0} view={pipelineView(P0)} S={caseFromVerdict({ status: "red", failed_task: "trigger_something", reason: "task trigger_something failed" }, P0, pipelineView(P0))} folded dagLive={{ available: true }} />);
+  ok(!/>ok</.test(lost) && />not confirmed</.test(lost), "and no step is called ok while the failed one is not on the drawing");
+  const pv = pipelineView(PIPELINES.find((x) => x.id === "file-pos"));
+  ok(pv.flow[caseFromFinding({ task_id: "process_file", rule_kind: "airflow", status: "failed" }, PIPELINES.find((x) => x.id === "file-pos"), pv).flow][0] === "Validate", "a live failed task is placed the same way");
 }
 const amberDash = renderToStaticMarkup(<Integration360Console t={t} initial={{ today: "2026-11-27T12:00:00Z", history: amberHist }} />);
 ok(/waiting for 1 file: EOD_POSITIONS/.test(amberDash) && !/End-of-day positions<[^]*?needs a look<\/div>/.test(amberDash.slice(amberDash.indexOf("Needs attention"), amberDash.indexOf("Needs attention") + 1500)), "the attention list carries the verdict's reason");

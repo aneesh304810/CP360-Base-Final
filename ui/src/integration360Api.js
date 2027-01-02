@@ -89,6 +89,26 @@ export function mergeLive(pipelines, live) {
   });
 }
 
+/** The deployed DAGs' task names on the designed steps: [task, step in the flow, task in the designed strip]. First match wins,
+ *  so intake_from_source is never read as an int model nor promote_staging_to_landing as a staging one. */
+const TASK_PLACE = [
+  [/^(intake|promote)_/, /^Landing/, /^wait_for_files/],
+  [/^(discover_|read_config)/, /^Landing/, /^read_config/],
+  [/^(process_file|load_file)/, /^Validate/, /^load_file/],
+  [/^(final_control|evaluate_completeness|completeness)/, /^RAW/, /^completeness/],
+  [/^(build|dbt)_(stg|staging)/, /^Staging/, /^dbt_stg/],
+  [/^(build|dbt)_int/, /^Intermediate/, /^dbt_int/],
+  [/^(build|dbt)_(imds|mart|dim|fact)/, /^(IMDS|PBDW|Mart)/, /^dbt_(imds|mart)/],
+  [/^(generate_docs|record_|date_close)/, /^Consumers/, /^date_close/],
+];
+/** Where a task sits on the page: {flow, dagTask}, each -1 when the design has no such step. A designed task's own name wins. */
+export function placeTask(task, view) {
+  const id = String(task || ""), at = (list, re) => (list || []).findIndex(([n]) => re.test(n));
+  const hit = TASK_PLACE.find(([re]) => re.test(id));
+  const own = id ? (view.dag || []).findIndex(([n]) => n.startsWith(id)) : -1;
+  return { flow: hit ? at(view.flow, hit[1]) : -1, dagTask: own >= 0 ? own : hit ? at(view.dag, hit[2]) : -1 };
+}
+
 /** A live finding as the page's case shape, so the same record and bad-records panels draw it. */
 /** The case for a date whose verdict is red or amber but no dbt finding or failed task says why: the verdict's own reason,
  *  placed on the step and the task the reason names, so the page never says "nothing wrong" under an amber light. */
@@ -101,8 +121,8 @@ export function caseFromVerdict(v, p, view) {
   // blocks: the steps after the marked one wait on it. Rows held or not merged do not stop the run, and a late date has no step to mark at all.
   let blocks = true, late = false;
   if (ft) {
-    dagTask = Math.max(0, (view.dag || []).findIndex(([n]) => n.startsWith(ft)));
-    flow = /imds|mart/i.test(ft) ? fi(/IMDS|Mart/i) : /int/i.test(ft) ? fi(/Intermediate/i) : /stg|stag/i.test(ft) ? fi(/Staging/i) : /close/i.test(ft) ? last : /load|valid/i.test(ft) ? fi(/Validate/i) : 0;
+    ({ flow, dagTask } = placeTask(ft, view));
+    blocks = flow >= 0;
     what = `task ${ft} failed`; todo = "The task's tries and its error line are in the DAG above; the full log is in Airflow.";
   } else if (/quarantined/.test(R)) { flow = fi(/Validate/i); dagTask = di(/load/i); what = "a file was quarantined"; todo = "The registry row in the Files panel carries the error code and the detail. Correct the file and place it back in landing; the loader replays it."; }
   else if (/failed:|load failed|raw count/.test(R)) { flow = fi(/RAW/i); dagTask = di(/load/i); what = "a load failed"; todo = "The registry row says what the loader hit. RAW rows for the date are checked before a retry so nothing is loaded twice."; }
@@ -125,13 +145,13 @@ export function caseFromVerdict(v, p, view) {
     expectation: "complete · on time · clean", observed: `${v.completeness || "unknown"} · ${v.timeliness || "unknown"} · ${v.correctness || "unknown"}`, threshold: isClosed ? `date closed${closed === "closed" ? "" : ` ${closed}`}` : closed === "open" ? "date still open" : "",
     bad: v.held_rows || 0, total: 0, message: late ? "Everything arrived, but the last of it finished after the cutoff. Nothing is waiting." : reason || `Integration 360 judged this date ${red ? "red" : "amber"}: ${what || "see the panels on this page"}.`, cause: "",
     sample: [{ completeness: up(v.completeness), timeliness: up(v.timeliness), correctness: up(v.correctness), closed: closed ? closed.toUpperCase() : "NOT REPORTED" }],
-    flow, dagTask, blocks, late, column: "", registry: v.run_key ? `run ${v.run_key}` : v.business_date ? `business date ${v.business_date}` : "",
+    flow, dagTask, task: ft, blocks, late, column: "", registry: v.run_key ? `run ${v.run_key}` : v.business_date ? `business date ${v.business_date}` : "",
     i360: `Integration 360 judged this date ${red ? "RED" : "AMBER"}${what ? ` because ${what}` : ""}. ${todo}`.trim(), records: null,
   };
 }
 
 export function caseFromFinding(f, p, view) {
-  const taskIdx = (view.dag || []).findIndex(([name]) => f.task_id && name.startsWith(f.task_id));
+  const placed = f.task_id ? placeTask(f.task_id, view) : null;      // a failed task: on its own step, or on none; a check: guessed from its kind
   const kind = { dbt_test: "Transformation tests", dbt_model: "Transformation tests", dbt_freshness: "Monitoring", great_expectations: "Validation", soda: "Monitoring", loader: "Validation", airflow: "Orchestration" }[f.rule_kind] || "Validation";
   const stepGuess = f.rule_kind === "dbt_freshness" || f.rule_kind === "loader" ? 1 : f.rule_kind && f.rule_kind.startsWith("dbt") ? Math.max(0, (view.flow || []).findIndex(([n]) => /Intermediate/.test(n))) : 3;
   const colId = f.column_name ? (view.graph.nodes.find((n) => n.column.toLowerCase() === String(f.column_name).toLowerCase() && (!f.model_name || n.table.toLowerCase() === String(f.model_name).toLowerCase())) || view.graph.nodes.find((n) => n.column.toLowerCase() === String(f.column_name).toLowerCase()) || {}).id : null;
@@ -141,7 +161,7 @@ export function caseFromFinding(f, p, view) {
     id: f.test_key || f.task_key, live: true, engine: f.rule_kind || "airflow", kind, severity: f.severity === "warn" || f.status === "warn" ? "medium" : "high", status: f.status === "warn" ? "warning" : "failed",
     pipeline: p.name, dag: p.dag_id, rule: f.test_name || f.error_code || f.task_id || "", expectation: f.expected || "", observed: f.observed || (f.failures != null ? `${f.failures} failing rows` : f.error_detail || ""), threshold: f.threshold || "",
     bad: f.failures || 0, total: f.total_rows || 0, message: f.message || f.error_detail || "", cause: "", sample: rows.length ? rows.slice(0, 3) : [{ record: f.model_name || f.task_id || "", status: f.status || f.state || "" }],
-    flow: stepGuess, dagTask: taskIdx >= 0 ? taskIdx : Math.min(stepGuess + 1, (view.dag || []).length - 1), column: colId || view.graph.focus, registry: f.run_key ? `run ${f.run_key}` : "", i360: `${f.rule_kind || "airflow"} reported this on ${f.business_date || "the latest run"}.`,
+    flow: placed ? placed.flow : stepGuess, dagTask: placed ? placed.dagTask : Math.min(stepGuess + 1, (view.dag || []).length - 1), task: f.task_id || "", blocks: !placed || placed.flow >= 0, column: colId || view.graph.focus, registry: f.run_key ? `run ${f.run_key}` : "", i360: `${f.rule_kind || "airflow"} reported this on ${f.business_date || "the latest run"}.`,
     records: rows.length ? { table: f.model_name || "", registry: f.run_key || "", total: f.total_rows || rows.length, bad: cols.filter((c) => c.toLowerCase() === String(f.column_name || "").toLowerCase()), columns: cols, rows: rows.map((r) => cols.map((c) => r[c])) }
       : { none: f.rule_kind === "dbt_freshness" ? "No rows: the source was not fresh." : "The check did not carry its rows. Turn store_failures on, or post bad_rows with the check." },
   };
